@@ -171,6 +171,10 @@ class SubmitTurnReq(BaseModel):
     events: list[dict[str, Any]] = []
 
 
+class ResignMatchReq(BaseModel):
+    player_id: str
+
+
 def _parse_players(row: sqlite3.Row) -> list[dict[str, Any]]:
     raw = row["players_json"] if "players_json" in row.keys() else "[]"
     players: list[dict[str, Any]] = json.loads(raw or "[]")
@@ -401,6 +405,48 @@ def submit_turn(match_id: str, req: SubmitTurnReq) -> dict[str, Any]:
                 now,
                 match_id,
             ),
+        )
+        row = conn.execute("SELECT * FROM matches WHERE id = ?", (match_id,)).fetchone()
+    return _match_summary(row, include_state=True)
+
+
+@app.post("/matches/{match_id}/resign", dependencies=[Depends(_verify_key)])
+def resign_match(match_id: str, req: ResignMatchReq) -> dict[str, Any]:
+    now = datetime.now(timezone.utc).isoformat()
+    with _get_conn() as conn:
+        row = conn.execute("SELECT * FROM matches WHERE id = ?", (match_id,)).fetchone()
+        if row is None:
+            raise HTTPException(status_code=404, detail="Match not found")
+        players = _parse_players(row)
+        slot = _find_slot(players, req.player_id)
+        if slot == -1:
+            raise HTTPException(status_code=403, detail="Not a participant in this match")
+        state_obj = json.loads(row["state_json"])
+        st_players = state_obj.get("players", [])
+        if 0 <= slot < len(st_players):
+            st_players[slot]["is_alive"] = False
+        # Pick winner: if WAITING or 2P, award to other player (or slot 0 if alone); if FFA, check remaining alive
+        alive_slots = [p["slot"] for p in players if 0 <= p["slot"] < len(st_players) and st_players[p["slot"]].get("is_alive", True)]
+        winner_id = int(row["winner_id"])
+        new_status = row["status"]
+        cur_pid = int(row["current_player_id"])
+        if row["status"] == "WAITING" and len(players) <= 1:
+            new_status = "FINISHED"
+            winner_id = slot
+        elif len(alive_slots) <= 1:
+            winner_id = alive_slots[0] if alive_slots else (1 if slot == 0 else 0)
+            new_status = "FINISHED"
+        elif cur_pid == slot and alive_slots:
+            cur_pid = alive_slots[0]
+        state_obj["winner_id"] = winner_id
+        state_obj["current_player_id"] = cur_pid
+        conn.execute(
+            """
+            UPDATE matches
+            SET state_json = ?, current_player_id = ?, winner_id = ?, status = ?, updated_at = ?
+            WHERE id = ?
+            """,
+            (json.dumps(state_obj), cur_pid, winner_id, new_status, now, match_id),
         )
         row = conn.execute("SELECT * FROM matches WHERE id = ?", (match_id,)).fetchone()
     return _match_summary(row, include_state=True)
