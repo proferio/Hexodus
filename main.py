@@ -9,7 +9,7 @@ from fastapi import Depends, FastAPI, Header, HTTPException, Query
 DB_PATH = os.environ.get("DB_PATH", "poly_strategy.db")
 API_KEY = os.environ.get("API_KEY", "").strip()
 
-app = FastAPI(title="Poly Strategy Backend", version="0.1.0")
+app = FastAPI(title="Hexodus Backend", version="0.1.0")
 
 
 def _get_conn() -> sqlite3.Connection:

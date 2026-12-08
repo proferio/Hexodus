@@ -1,6 +1,6 @@
-# Poly Strategy Backend
+# Hexodus Backend
 
-Lightweight FastAPI + SQLite telemetry & feedback backend for `poly-strategy` (ready to expand for turn-based multiplayer).
+Lightweight FastAPI + SQLite telemetry & feedback backend for `Hexodus` (ready to expand for turn-based multiplayer).
 
 ## Endpoints
 - `GET /health` — health check
