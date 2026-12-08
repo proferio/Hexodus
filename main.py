@@ -7,6 +7,10 @@ from datetime import datetime, timezone
 from typing import Any
 
 from fastapi import Depends, FastAPI, Header, HTTPException, Query
+<<<<<<< HEAD
+from fastapi.responses import HTMLResponse
+=======
+>>>>>>> origin/main
 from pydantic import BaseModel
 
 DB_PATH = os.environ.get("DB_PATH", "poly_strategy.db")
@@ -327,3 +331,212 @@ def submit_turn(match_id: str, req: SubmitTurnReq) -> dict[str, Any]:
         )
         row = conn.execute("SELECT * FROM matches WHERE id = ?", (match_id,)).fetchone()
     return _match_summary(row, include_state=True)
+<<<<<<< HEAD
+
+
+@app.get("/admin/data", dependencies=[Depends(_verify_key)])
+def admin_data(limit: int = 100) -> dict[str, Any]:
+    with _get_conn() as conn:
+        ev_rows = conn.execute(
+            "SELECT id, event_type, created_at, payload_json FROM events ORDER BY id DESC LIMIT ?",
+            (max(1, min(limit, 300)),),
+        ).fetchall()
+        mp_rows = conn.execute(
+            "SELECT * FROM matches ORDER BY updated_at DESC LIMIT 50"
+        ).fetchall()
+
+    matches: list[dict[str, Any]] = []
+    match_logs: list[dict[str, Any]] = []
+    feedback: list[dict[str, Any]] = []
+    for row in ev_rows:
+        data = json.loads(row["payload_json"])
+        data["_id"] = row["id"]
+        data["_created_at"] = row["created_at"]
+        if row["event_type"] == "match_end":
+            matches.append(data)
+        elif row["event_type"] == "match_log":
+            match_logs.append(data)
+        elif row["event_type"] == "feedback":
+            feedback.append(data)
+
+    online = [_match_summary(r, include_state=False) for r in mp_rows]
+    return {
+        "matches": matches,
+        "match_logs": match_logs,
+        "feedback": feedback,
+        "online_matches": online,
+    }
+
+
+@app.get("/admin", response_class=HTMLResponse, dependencies=[Depends(_verify_key)])
+def admin_dashboard() -> str:
+    return """<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8" />
+<meta name="viewport" content="width=device-width,initial-scale=1" />
+<title>Hexodus Admin</title>
+<style>
+  body { margin:0; font-family: system-ui, -apple-system, sans-serif; background:#0b1018; color:#e5ecf6; padding:20px; }
+  h1 { margin:0 0 6px; font-size:22px; color:#7db8ff; }
+  h2 { margin:24px 0 10px; font-size:15px; text-transform:uppercase; letter-spacing:0.06em; color:#8fa8c8; }
+  .top { display:flex; align-items:center; justify-content:space-between; gap:12px; flex-wrap:wrap; }
+  .btn { background:#1c3152; color:#e5ecf6; border:1px solid #3c65a6; padding:7px 14px; border-radius:6px; cursor:pointer; font-size:13px; }
+  .btn:hover { background:#274470; }
+  .kpis { display:grid; grid-template-columns:repeat(auto-fit,minmax(150px,1fr)); gap:12px; margin-top:16px; }
+  .card { background:#131b29; border:1px solid #26354d; border-radius:8px; padding:12px 14px; }
+  .card .lbl { font-size:11px; color:#8fa8c8; text-transform:uppercase; }
+  .card .val { font-size:22px; font-weight:700; margin-top:4px; color:#fff; }
+  table { width:100%; border-collapse:collapse; background:#131b29; border:1px solid #26354d; border-radius:8px; overflow:hidden; font-size:13px; }
+  th, td { padding:9px 11px; border-bottom:1px solid #1f2b3f; text-align:left; vertical-align:top; }
+  th { background:#172133; color:#9bb4d4; font-weight:600; font-size:12px; }
+  tr.clickable { cursor:pointer; }
+  tr.clickable:hover { background:#1a263a; }
+  .pill { display:inline-block; padding:2px 7px; border-radius:4px; font-size:11px; font-weight:600; }
+  .win { background:#163d2b; color:#69f0ae; }
+  .loss { background:#3d1b22; color:#ff7b89; }
+  .wait { background:#2b3140; color:#b8c7dc; }
+  .logbox { margin-top:12px; background:#0f1520; border:1px solid #2c4366; border-radius:8px; padding:14px; display:none; }
+  .acts { color:#b6c7de; font-size:12px; line-height:1.45; }
+</style>
+</head>
+<body>
+  <div class="top">
+    <div>
+      <h1>Hexodus Admin Dashboard</h1>
+      <div id="sub" style="font-size:12px;color:#8fa8c8;">Loading...</div>
+    </div>
+    <button class="btn" onclick="loadData()">Refresh</button>
+  </div>
+
+  <div class="kpis" id="kpis"></div>
+
+  <h2>Turn-by-Turn Match Logs (Click a match to inspect)</h2>
+  <table id="logsTbl"><thead><tr><th>Time</th><th>Difficulty</th><th>Map</th><th>Turns</th><th>Winner</th></tr></thead><tbody></tbody></table>
+  <div class="logbox" id="logDrawer"></div>
+
+  <h2>Recent Match Summaries</h2>
+  <table id="matchesTbl"><thead><tr><th>Time</th><th>Difficulty</th><th>Map</th><th>Turns</th><th>Score (You vs Bot)</th><th>Cities</th><th>Winner</th></tr></thead><tbody></tbody></table>
+
+  <h2>Player Feedback</h2>
+  <table id="fbTbl"><thead><tr><th>Time</th><th>Category</th><th>Rating</th><th>Comment</th><th>Context</th></tr></thead><tbody></tbody></table>
+
+  <h2>Online 1v1 Matches</h2>
+  <table id="mpTbl"><thead><tr><th>Code</th><th>Status</th><th>Turn</th><th>Player 0</th><th>Player 1</th><th>Updated</th></tr></thead><tbody></tbody></table>
+
+<script>
+const DIFF = ["Easy", "Normal", "Hard", "Brutal"];
+const MAPS = ["Continents", "Archipelago", "Drylands"];
+const MODES = ["Might", "Domination", "Perfection"];
+const keyParam = new URLSearchParams(location.search).get("key") || "";
+let cachedLogs = [];
+
+function esc(s) {
+  return String(s ?? "").replace(/[&<>"]/g, c => ({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;'}[c]));
+}
+
+async function loadData() {
+  const res = await fetch("/admin/data?key=" + encodeURIComponent(keyParam));
+  if (!res.ok) {
+    document.getElementById("sub").textContent = "Auth error (" + res.status + ") — pass ?key=YOUR_API_KEY";
+    return;
+  }
+  const d = await res.json();
+  cachedLogs = d.match_logs || [];
+  const matches = d.matches || [];
+  const fb = d.feedback || [];
+  const mp = d.online_matches || [];
+
+  const wins = matches.filter(m => m.winner_id === 0).length;
+  const avgTurn = matches.length ? (matches.reduce((a,m) => a + (m.turn||0), 0) / matches.length).toFixed(1) : "—";
+  document.getElementById("sub").textContent = "Last updated " + new Date().toLocaleTimeString();
+  document.getElementById("kpis").innerHTML = `
+    <div class="card"><div class="lbl">Matches Logged</div><div class="val">${matches.length}</div></div>
+    <div class="card"><div class="lbl">Human Win Rate</div><div class="val">${matches.length ? Math.round(100*wins/matches.length)+"%" : "—"}</div></div>
+    <div class="card"><div class="lbl">Avg Match Turns</div><div class="val">${avgTurn}</div></div>
+    <div class="card"><div class="lbl">Full Turn Logs</div><div class="val">${cachedLogs.length}</div></div>
+    <div class="card"><div class="lbl">Feedback Items</div><div class="val">${fb.length}</div></div>
+    <div class="card"><div class="lbl">Online 1v1 Rooms</div><div class="val">${mp.length}</div></div>
+  `;
+
+  document.querySelector("#logsTbl tbody").innerHTML = cachedLogs.length ? cachedLogs.map((lg, idx) => `
+    <tr class="clickable" onclick="showLog(${idx})">
+      <td>${esc((lg.timestamp||lg._created_at||"").replace("T"," ").slice(0,19))}</td>
+      <td>${esc(DIFF[lg.difficulty] ?? lg.difficulty)}</td>
+      <td>${esc(MAPS[lg.map_type] ?? lg.map_type)} · ${esc(MODES[lg.mode] ?? "")}</td>
+      <td>${esc(lg.turn)}</td>
+      <td><span class="pill ${lg.winner_id===0?'win':'loss'}">${lg.winner_id===0?'Human':'Bot'}</span></td>
+    </tr>
+  `).join("") : '<tr><td colspan="5" style="color:#7d91ad">No full turn logs uploaded yet (finish a match to see turn-by-turn data here).</td></tr>';
+
+  document.querySelector("#matchesTbl tbody").innerHTML = matches.map(m => `
+    <tr>
+      <td>${esc((m.timestamp||"").replace("T"," ").slice(0,19))}</td>
+      <td>${esc(DIFF[m.difficulty] ?? m.difficulty)}</td>
+      <td>${esc(MAPS[m.map_type] ?? m.map_type)}</td>
+      <td>${esc(m.turn)}</td>
+      <td>${esc(m.player_score)} vs ${esc(m.bot_score)}</td>
+      <td>${esc(m.player_cities)} vs ${esc(m.bot_cities)}</td>
+      <td><span class="pill ${m.winner_id===0?'win':'loss'}">${m.winner_id===0?'Human':'Bot'}</span></td>
+    </tr>
+  `).join("");
+
+  document.querySelector("#fbTbl tbody").innerHTML = fb.map(f => `
+    <tr>
+      <td>${esc((f.timestamp||"").replace("T"," ").slice(0,19))}</td>
+      <td>${esc(f.category)}</td>
+      <td>★ ${esc(f.rating)}/5</td>
+      <td>${esc(f.comment)}</td>
+      <td style="color:#8fa8c8;font-size:12px">T${esc(f.match_context?.turn)} · ${esc(DIFF[f.match_context?.difficulty] ?? "")} · ${esc(f.match_context?.player_score ?? "")} pts</td>
+    </tr>
+  `).join("");
+
+  document.querySelector("#mpTbl tbody").innerHTML = mp.map(r => `
+    <tr>
+      <td><b>${esc(r.code)}</b></td>
+      <td><span class="pill ${r.status==='ACTIVE'?'win':'wait'}">${esc(r.status)}</span></td>
+      <td>T${esc(r.turn)} (P${esc(r.current_player_id)})</td>
+      <td>${esc(r.player0_name)}</td>
+      <td>${esc(r.player1_name || "—")}</td>
+      <td>${esc((r.updated_at||"").replace("T"," ").slice(0,19))}</td>
+    </tr>
+  `).join("");
+}
+
+function showLog(idx) {
+  const lg = cachedLogs[idx];
+  const box = document.getElementById("logDrawer");
+  const turns = (lg.turns || []).filter(t => t.event === "turn_end");
+  box.style.display = "block";
+  box.innerHTML = `
+    <div style="display:flex;justify-content:space-between;align-items:center;margin-bottom:8px;">
+      <b>Match Turn-by-Turn (${esc(DIFF[lg.difficulty]??"")} · ${esc(MAPS[lg.map_type]??"")} · ${turns.length} turn entries)</b>
+      <button class="btn" onclick="document.getElementById('logDrawer').style.display='none'">Close</button>
+    </div>
+    <table>
+      <thead><tr><th>Turn</th><th>Player</th><th>Cities</th><th>Units</th><th>Income</th><th>Explored</th><th>Score</th><th>Actions</th></tr></thead>
+      <tbody>
+        ${turns.map(t => `
+          <tr>
+            <td>T${esc(t.turn)}</td>
+            <td>${esc(t.player_name)}</td>
+            <td>${esc(t.cities)}</td>
+            <td>${esc(t.units)}/${esc(t.unit_cap)}</td>
+            <td>+${esc(t.income)}★ (★${esc(t.stars)})</td>
+            <td>${esc(t.explored)}</td>
+            <td>${esc(t.score)}</td>
+            <td class="acts">${(t.actions||[]).map(a => "• " + esc(a)).join("<br>") || "<span style='color:#61728a'>(human turn)</span>"}</td>
+          </tr>
+        `).join("")}
+      </tbody>
+    </table>
+  `;
+  box.scrollIntoView({ behavior: "smooth", block: "nearest" });
+}
+
+loadData();
+</script>
+</body>
+</html>"""
+=======
+>>>>>>> origin/main
