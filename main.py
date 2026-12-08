@@ -422,6 +422,7 @@ def delete_match(match_id: str, player_id: str = Query(...)) -> dict[str, Any]:
 @app.get("/admin/data", dependencies=[Depends(_verify_key)])
 def admin_data(limit: int = 100) -> dict[str, Any]:
     with _get_conn() as conn:
+        _cleanup_stale_matches(conn)
         ev_rows = conn.execute(
             "SELECT id, event_type, created_at, payload_json FROM events ORDER BY id DESC LIMIT ?",
             (max(1, min(limit, 300)),),
@@ -451,6 +452,13 @@ def admin_data(limit: int = 100) -> dict[str, Any]:
         "feedback": feedback,
         "online_matches": online,
     }
+
+
+@app.delete("/admin/matches/{match_id}", dependencies=[Depends(_verify_key)])
+def admin_delete_match(match_id: str) -> dict[str, Any]:
+    with _get_conn() as conn:
+        conn.execute("DELETE FROM matches WHERE id = ?", (match_id,))
+    return {"ok": True, "deleted": match_id}
 
 
 @app.get("/admin", response_class=HTMLResponse, dependencies=[Depends(_verify_key)])
@@ -507,7 +515,7 @@ def admin_dashboard() -> str:
   <table id="fbTbl"><thead><tr><th>Time</th><th>Category</th><th>Rating</th><th>Comment</th><th>Context</th></tr></thead><tbody></tbody></table>
 
   <h2>Online 1v1 Matches</h2>
-  <table id="mpTbl"><thead><tr><th>Code</th><th>Status</th><th>Turn</th><th>Player 0</th><th>Player 1</th><th>Updated</th></tr></thead><tbody></tbody></table>
+  <table id="mpTbl"><thead><tr><th>Code</th><th>Status</th><th>Turn</th><th>Player 0</th><th>Player 1</th><th>Updated</th><th></th></tr></thead><tbody></tbody></table>
 
 <script>
 const DIFF = ["Easy", "Normal", "Hard", "Brutal"];
@@ -584,8 +592,14 @@ async function loadData() {
       <td>${esc(r.player0_name)}</td>
       <td>${esc(r.player1_name || "—")}</td>
       <td>${esc((r.updated_at||"").replace("T"," ").slice(0,19))}</td>
+      <td><button class="btn" style="background:#4a1d24;border-color:#9e3c48;padding:3px 9px;" onclick="delMatch('${esc(r.match_id)}')">Kill</button></td>
     </tr>
   `).join("");
+}
+
+async function delMatch(id) {
+  await fetch("/admin/matches/" + encodeURIComponent(id) + "?key=" + encodeURIComponent(keyParam), { method: "DELETE" });
+  loadData();
 }
 
 function showLog(idx) {
