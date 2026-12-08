@@ -53,10 +53,20 @@ def _init_db() -> None:
                 winner_id INTEGER NOT NULL DEFAULT -1,
                 state_json TEXT NOT NULL,
                 last_events_json TEXT NOT NULL DEFAULT '[]',
-                updated_at TEXT NOT NULL
+                updated_at TEXT NOT NULL,
+                max_players INTEGER NOT NULL DEFAULT 2,
+                players_json TEXT NOT NULL DEFAULT '[]'
             )
             """
         )
+        for col_sql in (
+            "ALTER TABLE matches ADD COLUMN max_players INTEGER NOT NULL DEFAULT 2",
+            "ALTER TABLE matches ADD COLUMN players_json TEXT NOT NULL DEFAULT '[]'",
+        ):
+            try:
+                conn.execute(col_sql)
+            except sqlite3.OperationalError:
+                pass
 
 
 _init_db()
@@ -138,6 +148,7 @@ class CreateMatchReq(BaseModel):
     player_id: str
     player_name: str = "Player 1"
     is_public: bool = False
+    max_players: int = 2
     state_json: str
 
 
@@ -146,6 +157,7 @@ class JoinMatchReq(BaseModel):
     player_name: str = "Player 2"
     code: str = ""
     quick_match: bool = False
+    max_players: int = 2
     fallback_state_json: str = ""
 
 
@@ -158,12 +170,34 @@ class SubmitTurnReq(BaseModel):
     events: list[dict[str, Any]] = []
 
 
+def _parse_players(row: sqlite3.Row) -> list[dict[str, Any]]:
+    raw = row["players_json"] if "players_json" in row.keys() else "[]"
+    players: list[dict[str, Any]] = json.loads(raw or "[]")
+    if not players and row["player0_id"]:
+        players.append({"slot": 0, "id": row["player0_id"], "name": row["player0_name"]})
+        if row["player1_id"]:
+            players.append({"slot": 1, "id": row["player1_id"], "name": row["player1_name"]})
+    return players
+
+
+def _find_slot(players: list[dict[str, Any]], player_id: str) -> int:
+    for p in players:
+        if p.get("id") == player_id:
+            return int(p.get("slot", -1))
+    return -1
+
+
 def _match_summary(row: sqlite3.Row, include_state: bool = False) -> dict[str, Any]:
+    players = _parse_players(row)
+    max_p = int(row["max_players"]) if "max_players" in row.keys() else 2
     out: dict[str, Any] = {
         "match_id": row["id"],
         "code": row["code"],
         "is_public": bool(row["is_public"]),
         "status": row["status"],
+        "max_players": max_p,
+        "player_count": len(players),
+        "players": players,
         "player0_id": row["player0_id"],
         "player0_name": row["player0_name"],
         "player1_id": row["player1_id"],
@@ -183,16 +217,18 @@ def _match_summary(row: sqlite3.Row, include_state: bool = False) -> dict[str, A
 def create_match(req: CreateMatchReq) -> dict[str, Any]:
     match_id = secrets.token_hex(8)
     now = datetime.now(timezone.utc).isoformat()
+    max_p = max(2, min(req.max_players, 10))
+    players = [{"slot": 0, "id": req.player_id, "name": req.player_name[:24]}]
     with _get_conn() as conn:
         code = _gen_room_code(conn)
         conn.execute(
             """
             INSERT INTO matches (
                 id, code, is_public, status, player0_id, player0_name,
-                state_json, updated_at
-            ) VALUES (?, ?, ?, 'WAITING', ?, ?, ?, ?)
+                state_json, updated_at, max_players, players_json
+            ) VALUES (?, ?, ?, 'WAITING', ?, ?, ?, ?, ?, ?)
             """,
-            (match_id, code, 1 if req.is_public else 0, req.player_id, req.player_name[:24], req.state_json, now),
+            (match_id, code, 1 if req.is_public else 0, req.player_id, req.player_name[:24], req.state_json, now, max_p, json.dumps(players)),
         )
         row = conn.execute("SELECT * FROM matches WHERE id = ?", (match_id,)).fetchone()
     res = _match_summary(row, include_state=True)
@@ -214,24 +250,26 @@ def join_match(req: JoinMatchReq) -> dict[str, Any]:
             row = conn.execute(
                 """
                 SELECT * FROM matches
-                WHERE is_public = 1 AND status = 'WAITING' AND player0_id != ?
+                WHERE is_public = 1 AND status = 'WAITING' AND players_json NOT LIKE ?
                 ORDER BY updated_at ASC LIMIT 1
                 """,
-                (req.player_id,),
+                (f'%"{req.player_id}"%',),
             ).fetchone()
             if row is None:
                 if not req.fallback_state_json:
                     raise HTTPException(status_code=404, detail="No open matches found")
                 match_id = secrets.token_hex(8)
                 code = _gen_room_code(conn)
+                max_p = max(2, min(req.max_players, 10))
+                players = [{"slot": 0, "id": req.player_id, "name": req.player_name[:24]}]
                 conn.execute(
                     """
                     INSERT INTO matches (
                         id, code, is_public, status, player0_id, player0_name,
-                        state_json, updated_at
-                    ) VALUES (?, ?, 1, 'WAITING', ?, ?, ?, ?)
+                        state_json, updated_at, max_players, players_json
+                    ) VALUES (?, ?, 1, 'WAITING', ?, ?, ?, ?, ?, ?)
                     """,
-                    (match_id, code, req.player_id, req.player_name[:24], req.fallback_state_json, now),
+                    (match_id, code, req.player_id, req.player_name[:24], req.fallback_state_json, now, max_p, json.dumps(players)),
                 )
                 row = conn.execute("SELECT * FROM matches WHERE id = ?", (match_id,)).fetchone()
                 res = _match_summary(row, include_state=True)
@@ -240,29 +278,35 @@ def join_match(req: JoinMatchReq) -> dict[str, Any]:
         else:
             raise HTTPException(status_code=400, detail="Provide code or quick_match=true")
 
-        if row["player0_id"] == req.player_id:
+        players = _parse_players(row)
+        existing_slot = _find_slot(players, req.player_id)
+        if existing_slot != -1:
             res = _match_summary(row, include_state=True)
-            res["slot"] = 0
+            res["slot"] = existing_slot
             return res
-        if row["player1_id"] == req.player_id:
-            res = _match_summary(row, include_state=True)
-            res["slot"] = 1
-            return res
-        if row["status"] != "WAITING" or row["player1_id"]:
+
+        max_p = int(row["max_players"]) if "max_players" in row.keys() else 2
+        if row["status"] != "WAITING" or len(players) >= max_p:
             raise HTTPException(status_code=409, detail="Match already full")
+
+        new_slot = len(players)
+        players.append({"slot": new_slot, "id": req.player_id, "name": req.player_name[:24]})
+        new_status = "ACTIVE" if len(players) >= max_p else "WAITING"
+        p1_id = players[1]["id"] if len(players) > 1 else row["player1_id"]
+        p1_name = players[1]["name"] if len(players) > 1 else row["player1_name"]
 
         conn.execute(
             """
             UPDATE matches
-            SET player1_id = ?, player1_name = ?, status = 'ACTIVE', updated_at = ?
+            SET player1_id = ?, player1_name = ?, status = ?, players_json = ?, updated_at = ?
             WHERE id = ?
             """,
-            (req.player_id, req.player_name[:24], now, row["id"]),
+            (p1_id, p1_name, new_status, json.dumps(players), now, row["id"]),
         )
         row = conn.execute("SELECT * FROM matches WHERE id = ?", (row["id"],)).fetchone()
 
     res = _match_summary(row, include_state=True)
-    res["slot"] = 1
+    res["slot"] = new_slot
     return res
 
 
@@ -272,15 +316,15 @@ def list_matches(player_id: str = Query(...), limit: int = 15) -> dict[str, Any]
         rows = conn.execute(
             """
             SELECT * FROM matches
-            WHERE player0_id = ? OR player1_id = ?
+            WHERE player0_id = ? OR player1_id = ? OR players_json LIKE ?
             ORDER BY updated_at DESC LIMIT ?
             """,
-            (player_id, player_id, max(1, min(limit, 50))),
+            (player_id, player_id, f'%"{player_id}"%', max(1, min(limit, 50))),
         ).fetchall()
     items = []
     for r in rows:
         item = _match_summary(r, include_state=False)
-        item["slot"] = 0 if r["player0_id"] == player_id else 1
+        item["slot"] = _find_slot(item["players"], player_id)
         items.append(item)
     return {"matches": items}
 
@@ -293,7 +337,7 @@ def get_match(match_id: str, player_id: str = Query(default="")) -> dict[str, An
         raise HTTPException(status_code=404, detail="Match not found")
     res = _match_summary(row, include_state=True)
     if player_id:
-        res["slot"] = 0 if row["player0_id"] == player_id else (1 if row["player1_id"] == player_id else -1)
+        res["slot"] = _find_slot(res["players"], player_id)
     return res
 
 
@@ -304,10 +348,12 @@ def submit_turn(match_id: str, req: SubmitTurnReq) -> dict[str, Any]:
         row = conn.execute("SELECT * FROM matches WHERE id = ?", (match_id,)).fetchone()
         if row is None:
             raise HTTPException(status_code=404, detail="Match not found")
-        expected_pid = row["player0_id"] if row["current_player_id"] == 0 else row["player1_id"]
+        players = _parse_players(row)
+        cur = int(row["current_player_id"])
+        expected_pid = players[cur]["id"] if cur < len(players) else ""
         if expected_pid and req.player_id != expected_pid:
             raise HTTPException(status_code=403, detail="Not your turn")
-        new_status = "FINISHED" if req.winner_id != -1 else "ACTIVE"
+        new_status = "FINISHED" if req.winner_id != -1 else row["status"]
         conn.execute(
             """
             UPDATE matches
