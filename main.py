@@ -3,7 +3,7 @@ import os
 import secrets
 import sqlite3
 import string
-from datetime import datetime, timezone
+from datetime import datetime, timedelta, timezone
 from typing import Any
 
 from fastapi import Depends, FastAPI, Header, HTTPException, Query
@@ -187,6 +187,20 @@ def _find_slot(players: list[dict[str, Any]], player_id: str) -> int:
     return -1
 
 
+def _cleanup_stale_matches(conn: sqlite3.Connection) -> None:
+    now = datetime.now(timezone.utc)
+    wait_cutoff = (now - timedelta(minutes=60)).isoformat()
+    active_cutoff = (now - timedelta(days=7)).isoformat()
+    conn.execute(
+        "DELETE FROM matches WHERE status = 'WAITING' AND updated_at < ?",
+        (wait_cutoff,),
+    )
+    conn.execute(
+        "DELETE FROM matches WHERE status = 'ACTIVE' AND updated_at < ?",
+        (active_cutoff,),
+    )
+
+
 def _match_summary(row: sqlite3.Row, include_state: bool = False) -> dict[str, Any]:
     players = _parse_players(row)
     max_p = int(row["max_players"]) if "max_players" in row.keys() else 2
@@ -240,6 +254,7 @@ def create_match(req: CreateMatchReq) -> dict[str, Any]:
 def join_match(req: JoinMatchReq) -> dict[str, Any]:
     now = datetime.now(timezone.utc).isoformat()
     with _get_conn() as conn:
+        _cleanup_stale_matches(conn)
         row: sqlite3.Row | None = None
         if req.code.strip():
             clean_code = req.code.strip().upper()
@@ -313,6 +328,7 @@ def join_match(req: JoinMatchReq) -> dict[str, Any]:
 @app.get("/matches", dependencies=[Depends(_verify_key)])
 def list_matches(player_id: str = Query(...), limit: int = 15) -> dict[str, Any]:
     with _get_conn() as conn:
+        _cleanup_stale_matches(conn)
         rows = conn.execute(
             """
             SELECT * FROM matches
@@ -374,6 +390,19 @@ def submit_turn(match_id: str, req: SubmitTurnReq) -> dict[str, Any]:
         )
         row = conn.execute("SELECT * FROM matches WHERE id = ?", (match_id,)).fetchone()
     return _match_summary(row, include_state=True)
+
+
+@app.delete("/matches/{match_id}", dependencies=[Depends(_verify_key)])
+def delete_match(match_id: str, player_id: str = Query(...)) -> dict[str, Any]:
+    with _get_conn() as conn:
+        row = conn.execute("SELECT * FROM matches WHERE id = ?", (match_id,)).fetchone()
+        if row is None:
+            raise HTTPException(status_code=404, detail="Match not found")
+        players = _parse_players(row)
+        if _find_slot(players, player_id) == -1:
+            raise HTTPException(status_code=403, detail="Not a participant in this match")
+        conn.execute("DELETE FROM matches WHERE id = ?", (match_id,))
+    return {"ok": True, "deleted": match_id}
 
 
 @app.get("/admin/data", dependencies=[Depends(_verify_key)])
