@@ -62,6 +62,7 @@ def _init_db() -> None:
         for col_sql in (
             "ALTER TABLE matches ADD COLUMN max_players INTEGER NOT NULL DEFAULT 2",
             "ALTER TABLE matches ADD COLUMN players_json TEXT NOT NULL DEFAULT '[]'",
+            "ALTER TABLE matches ADD COLUMN turn_started_at TEXT NOT NULL DEFAULT ''",
         ):
             try:
                 conn.execute(col_sql)
@@ -204,6 +205,15 @@ def _cleanup_stale_matches(conn: sqlite3.Connection) -> None:
 def _match_summary(row: sqlite3.Row, include_state: bool = False) -> dict[str, Any]:
     players = _parse_players(row)
     max_p = int(row["max_players"]) if "max_players" in row.keys() else 2
+    turn_limit_sec = 120
+    turn_started = row["turn_started_at"] if "turn_started_at" in row.keys() else ""
+    turn_remaining = turn_limit_sec
+    if row["status"] == "ACTIVE" and turn_started:
+        try:
+            elapsed = (datetime.now(timezone.utc) - datetime.fromisoformat(turn_started)).total_seconds()
+            turn_remaining = max(0, int(turn_limit_sec - elapsed))
+        except ValueError:
+            pass
     out: dict[str, Any] = {
         "match_id": row["id"],
         "code": row["code"],
@@ -218,6 +228,8 @@ def _match_summary(row: sqlite3.Row, include_state: bool = False) -> dict[str, A
         "player1_name": row["player1_name"],
         "current_player_id": row["current_player_id"],
         "turn": row["turn"],
+        "turn_limit_sec": turn_limit_sec,
+        "turn_remaining_sec": turn_remaining,
         "winner_id": row["winner_id"],
         "updated_at": row["updated_at"],
     }
@@ -310,13 +322,14 @@ def join_match(req: JoinMatchReq) -> dict[str, Any]:
         p1_id = players[1]["id"] if len(players) > 1 else row["player1_id"]
         p1_name = players[1]["name"] if len(players) > 1 else row["player1_name"]
 
+        turn_start_val = now if new_status == "ACTIVE" else (row["turn_started_at"] if "turn_started_at" in row.keys() else "")
         conn.execute(
             """
             UPDATE matches
-            SET player1_id = ?, player1_name = ?, status = ?, players_json = ?, updated_at = ?
+            SET player1_id = ?, player1_name = ?, status = ?, players_json = ?, turn_started_at = ?, updated_at = ?
             WHERE id = ?
             """,
-            (p1_id, p1_name, new_status, json.dumps(players), now, row["id"]),
+            (p1_id, p1_name, new_status, json.dumps(players), turn_start_val, now, row["id"]),
         )
         row = conn.execute("SELECT * FROM matches WHERE id = ?", (row["id"],)).fetchone()
 
@@ -374,7 +387,7 @@ def submit_turn(match_id: str, req: SubmitTurnReq) -> dict[str, Any]:
             """
             UPDATE matches
             SET state_json = ?, turn = ?, current_player_id = ?, winner_id = ?,
-                status = ?, last_events_json = ?, updated_at = ?
+                status = ?, last_events_json = ?, turn_started_at = ?, updated_at = ?
             WHERE id = ?
             """,
             (
@@ -384,6 +397,7 @@ def submit_turn(match_id: str, req: SubmitTurnReq) -> dict[str, Any]:
                 req.winner_id,
                 new_status,
                 json.dumps(req.events),
+                now,
                 now,
                 match_id,
             ),
