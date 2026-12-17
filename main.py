@@ -13,7 +13,7 @@ from pydantic import BaseModel
 DB_PATH = os.environ.get("DB_PATH", "poly_strategy.db")
 API_KEY = os.environ.get("API_KEY", "").strip()
 
-app = FastAPI(title="Hexodus Backend", version="0.1.0")
+app = FastAPI(title="Hexodus Backend", version="0.2.0")
 
 
 def _get_conn() -> sqlite3.Connection:
@@ -59,10 +59,46 @@ def _init_db() -> None:
             )
             """
         )
+        conn.execute(
+            """
+            CREATE TABLE IF NOT EXISTS player_profiles (
+                player_id TEXT PRIMARY KEY,
+                display_name TEXT NOT NULL,
+                elo INTEGER NOT NULL DEFAULT 1000,
+                wins INTEGER NOT NULL DEFAULT 0,
+                losses INTEGER NOT NULL DEFAULT 0,
+                best_score INTEGER NOT NULL DEFAULT 0,
+                best_rating INTEGER NOT NULL DEFAULT 0,
+                updated_at TEXT NOT NULL
+            )
+            """
+        )
+        conn.execute(
+            """
+            CREATE TABLE IF NOT EXISTS leaderboard_entries (
+                id INTEGER PRIMARY KEY AUTOINCREMENT,
+                player_id TEXT NOT NULL,
+                display_name TEXT NOT NULL,
+                mode INTEGER NOT NULL,
+                tribe_id INTEGER NOT NULL,
+                score INTEGER NOT NULL,
+                rating_pct INTEGER NOT NULL,
+                stars INTEGER NOT NULL,
+                turn INTEGER NOT NULL,
+                won INTEGER NOT NULL,
+                is_online INTEGER NOT NULL DEFAULT 0,
+                challenge_week TEXT NOT NULL DEFAULT '',
+                challenge_day TEXT NOT NULL DEFAULT '',
+                created_at TEXT NOT NULL
+            )
+            """
+        )
         for col_sql in (
             "ALTER TABLE matches ADD COLUMN max_players INTEGER NOT NULL DEFAULT 2",
             "ALTER TABLE matches ADD COLUMN players_json TEXT NOT NULL DEFAULT '[]'",
             "ALTER TABLE matches ADD COLUMN turn_started_at TEXT NOT NULL DEFAULT ''",
+            "ALTER TABLE leaderboard_entries ADD COLUMN challenge_week TEXT NOT NULL DEFAULT ''",
+            "ALTER TABLE leaderboard_entries ADD COLUMN challenge_day TEXT NOT NULL DEFAULT ''",
         ):
             try:
                 conn.execute(col_sql)
@@ -173,6 +209,78 @@ class SubmitTurnReq(BaseModel):
 
 class ResignMatchReq(BaseModel):
     player_id: str
+
+
+class ScoreSubmitReq(BaseModel):
+    player_id: str
+    display_name: str = "Commander"
+    mode: int = 0
+    tribe_id: int = 0
+    score: int = 0
+    rating_pct: int = 0
+    stars: int = 0
+    turn: int = 1
+    won: bool = False
+    is_online: bool = False
+    challenge_week: str = ""
+    challenge_day: str = ""
+
+
+def _ensure_profile(conn: sqlite3.Connection, player_id: str, display_name: str) -> sqlite3.Row:
+    now = datetime.now(timezone.utc).isoformat()
+    clean_name = (display_name or "Commander")[:24]
+    row = conn.execute("SELECT * FROM player_profiles WHERE player_id = ?", (player_id,)).fetchone()
+    if row is None:
+        conn.execute(
+            "INSERT INTO player_profiles (player_id, display_name, elo, wins, losses, best_score, best_rating, updated_at) VALUES (?, ?, 1000, 0, 0, 0, 0, ?)",
+            (player_id, clean_name, now),
+        )
+        row = conn.execute("SELECT * FROM player_profiles WHERE player_id = ?", (player_id,)).fetchone()
+    elif clean_name and row["display_name"] != clean_name:
+        conn.execute("UPDATE player_profiles SET display_name = ?, updated_at = ? WHERE player_id = ?", (clean_name, now, player_id))
+    return row
+
+
+def _update_online_elo(conn: sqlite3.Connection, players: list[dict[str, Any]], winner_slot: int) -> None:
+    if winner_slot < 0 or len(players) < 2:
+        return
+    winner_entry = next((p for p in players if int(p.get("slot", -1)) == winner_slot), None)
+    if not winner_entry or not winner_entry.get("id"):
+        return
+    w_id = str(winner_entry["id"])
+    w_row = _ensure_profile(conn, w_id, str(winner_entry.get("name", "Player")))
+    w_elo = int(w_row["elo"])
+    w_games = int(w_row["wins"]) + int(w_row["losses"])
+    k_w = 32 if w_games < 15 else 20
+    now = datetime.now(timezone.utc).isoformat()
+
+    total_delta = 0.0
+    losers = [p for p in players if int(p.get("slot", -1)) != winner_slot and p.get("id")]
+    if not losers:
+        return
+    for lp in losers:
+        l_id = str(lp["id"])
+        if l_id == w_id:
+            continue
+        l_row = _ensure_profile(conn, l_id, str(lp.get("name", "Player")))
+        l_elo = int(l_row["elo"])
+        l_games = int(l_row["wins"]) + int(l_row["losses"])
+        k_l = 32 if l_games < 15 else 20
+        exp_w = 1.0 / (1.0 + 10.0 ** ((l_elo - w_elo) / 400.0))
+        gain_w = k_w * (1.0 - exp_w)
+        loss_l = k_l * (1.0 - exp_w)
+        total_delta += gain_w
+        new_l_elo = max(100, round(l_elo - loss_l))
+        conn.execute(
+            "UPDATE player_profiles SET elo = ?, losses = losses + 1, updated_at = ? WHERE player_id = ?",
+            (new_l_elo, now, l_id),
+        )
+    avg_gain = total_delta / float(max(1, len(losers)))
+    new_w_elo = max(100, round(w_elo + avg_gain))
+    conn.execute(
+        "UPDATE player_profiles SET elo = ?, wins = wins + 1, updated_at = ? WHERE player_id = ?",
+        (new_w_elo, now, w_id),
+    )
 
 
 def _parse_players(row: sqlite3.Row) -> list[dict[str, Any]]:
@@ -387,6 +495,7 @@ def submit_turn(match_id: str, req: SubmitTurnReq) -> dict[str, Any]:
         if expected_pid and req.player_id != expected_pid:
             raise HTTPException(status_code=403, detail="Not your turn")
         new_status = "FINISHED" if req.winner_id != -1 else row["status"]
+        was_finished = row["status"] == "FINISHED"
         conn.execute(
             """
             UPDATE matches
@@ -406,6 +515,8 @@ def submit_turn(match_id: str, req: SubmitTurnReq) -> dict[str, Any]:
                 match_id,
             ),
         )
+        if not was_finished and new_status == "FINISHED" and req.winner_id != -1:
+            _update_online_elo(conn, players, int(req.winner_id))
         row = conn.execute("SELECT * FROM matches WHERE id = ?", (match_id,)).fetchone()
     return _match_summary(row, include_state=True)
 
@@ -440,6 +551,7 @@ def resign_match(match_id: str, req: ResignMatchReq) -> dict[str, Any]:
             cur_pid = alive_slots[0]
         state_obj["winner_id"] = winner_id
         state_obj["current_player_id"] = cur_pid
+        was_finished = row["status"] == "FINISHED"
         conn.execute(
             """
             UPDATE matches
@@ -448,6 +560,8 @@ def resign_match(match_id: str, req: ResignMatchReq) -> dict[str, Any]:
             """,
             (json.dumps(state_obj), cur_pid, winner_id, new_status, now, match_id),
         )
+        if not was_finished and new_status == "FINISHED" and winner_id != -1:
+            _update_online_elo(conn, players, int(winner_id))
         row = conn.execute("SELECT * FROM matches WHERE id = ?", (match_id,)).fetchone()
     return _match_summary(row, include_state=True)
 
@@ -463,6 +577,138 @@ def delete_match(match_id: str, player_id: str = Query(...)) -> dict[str, Any]:
             raise HTTPException(status_code=403, detail="Not a participant in this match")
         conn.execute("DELETE FROM matches WHERE id = ?", (match_id,))
     return {"ok": True, "deleted": match_id}
+
+
+@app.post("/scores", status_code=201, dependencies=[Depends(_verify_key)])
+def submit_score(req: ScoreSubmitReq) -> dict[str, Any]:
+    now = datetime.now(timezone.utc).isoformat()
+    clean_name = (req.display_name or "Commander")[:24]
+    with _get_conn() as conn:
+        prof = _ensure_profile(conn, req.player_id, clean_name)
+        best_sc = max(int(prof["best_score"]), int(req.score))
+        best_rt = max(int(prof["best_rating"]), int(req.rating_pct))
+        conn.execute(
+            "UPDATE player_profiles SET display_name = ?, best_score = ?, best_rating = ?, updated_at = ? WHERE player_id = ?",
+            (clean_name, best_sc, best_rt, now, req.player_id),
+        )
+        conn.execute(
+            """
+            INSERT INTO leaderboard_entries
+            (player_id, display_name, mode, tribe_id, score, rating_pct, stars, turn, won, is_online, challenge_week, challenge_day, created_at)
+            VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+            """,
+            (
+                req.player_id,
+                clean_name,
+                int(req.mode),
+                int(req.tribe_id),
+                int(req.score),
+                int(req.rating_pct),
+                int(req.stars),
+                int(req.turn),
+                1 if req.won else 0,
+                1 if req.is_online else 0,
+                (req.challenge_week or "")[:16],
+                (req.challenge_day or "")[:16],
+                now,
+            ),
+        )
+        updated = conn.execute("SELECT * FROM player_profiles WHERE player_id = ?", (req.player_id,)).fetchone()
+        rank_row = conn.execute("SELECT COUNT(*) + 1 AS r FROM player_profiles WHERE elo > ?", (int(updated["elo"]),)).fetchone()
+        return {
+            "ok": True,
+            "elo": int(updated["elo"]),
+            "wins": int(updated["wins"]),
+            "losses": int(updated["losses"]),
+            "best_score": int(updated["best_score"]),
+            "rank": int(rank_row["r"]) if rank_row else 1,
+        }
+
+
+@app.get("/leaderboard", dependencies=[Depends(_verify_key)])
+def get_leaderboard(
+    board: str = Query(default="perfection"),
+    tribe: int = Query(default=-1),
+    period: str = Query(default="all"),
+    week: str = Query(default=""),
+    limit: int = Query(default=30),
+) -> dict[str, Any]:
+    lim = max(1, min(limit, 100))
+    with _get_conn() as conn:
+        if board == "weekly":
+            iso = datetime.now(timezone.utc).isocalendar()
+            target_week = (week or f"{iso.year}-W{iso.week:02d}")[:16]
+            rows = conn.execute(
+                """
+                SELECT player_id,
+                       MAX(display_name) AS display_name,
+                       SUM(day_best) AS total_points,
+                       COUNT(*) AS days_completed
+                FROM (
+                    SELECT player_id,
+                           display_name,
+                           challenge_day,
+                           MAX(score) AS day_best
+                    FROM leaderboard_entries
+                    WHERE challenge_week = ? AND challenge_day != ''
+                    GROUP BY player_id, challenge_day
+                )
+                GROUP BY player_id
+                ORDER BY total_points DESC, days_completed DESC
+                LIMIT ?
+                """,
+                (target_week, lim),
+            ).fetchall()
+            return {"board": board, "week": target_week, "rows": [dict(r) for r in rows]}
+
+        if board == "elo":
+            rows = conn.execute(
+                """
+                SELECT player_id, display_name, elo, wins, losses, best_score, best_rating
+                FROM player_profiles
+                ORDER BY elo DESC, wins DESC, best_score DESC
+                LIMIT ?
+                """,
+                (lim,),
+            ).fetchall()
+            return {"board": board, "rows": [dict(r) for r in rows]}
+
+        mode_filter = 2 if board == "perfection" else 0
+        conds = ["mode = ?"]
+        params: list[Any] = [mode_filter]
+        if tribe >= 0:
+            conds.append("tribe_id = ?")
+            params.append(tribe)
+        if period == "weekly":
+            cutoff = (datetime.now(timezone.utc) - timedelta(days=7)).isoformat()
+            conds.append("created_at >= ?")
+            params.append(cutoff)
+        where_sql = " AND ".join(conds)
+        rows = conn.execute(
+            f"""
+            SELECT player_id, display_name, MAX(score) AS score, MAX(rating_pct) AS rating_pct,
+                   MAX(stars) AS stars, tribe_id, turn, won, is_online, created_at
+            FROM leaderboard_entries
+            WHERE {where_sql}
+            GROUP BY player_id, tribe_id
+            ORDER BY score DESC, rating_pct DESC
+            LIMIT ?
+            """,
+            (*params, lim),
+        ).fetchall()
+        return {"board": board, "rows": [dict(r) for r in rows]}
+
+
+@app.get("/players/{player_id}", dependencies=[Depends(_verify_key)])
+def get_player_profile(player_id: str) -> dict[str, Any]:
+    with _get_conn() as conn:
+        row = conn.execute("SELECT * FROM player_profiles WHERE player_id = ?", (player_id,)).fetchone()
+        if row is None:
+            raise HTTPException(status_code=404, detail="Player not found")
+        rank_row = conn.execute("SELECT COUNT(*) + 1 AS r FROM player_profiles WHERE elo > ?", (int(row["elo"]),)).fetchone()
+        res = dict(row)
+        res["rank"] = int(rank_row["r"]) if rank_row else 1
+        return res
 
 
 @app.get("/admin/data", dependencies=[Depends(_verify_key)])
