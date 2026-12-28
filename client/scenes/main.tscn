@@ -1,0 +1,485 @@
+[gd_scene load_steps=10 format=3]
+
+[ext_resource type="Script" path="res://scenes/main.gd" id="1_main"]
+[ext_resource type="Script" path="res://scenes/board_view.gd" id="2_board"]
+[ext_resource type="Script" path="res://scenes/camera_controller.gd" id="3_cam"]
+[ext_resource type="Script" path="res://scenes/setup_modal.gd" id="4_setup"]
+[ext_resource type="Script" path="res://scenes/sfx_player.gd" id="5_sfx"]
+[ext_resource type="Script" path="res://scenes/tech_tree_modal.gd" id="6_tech"]
+[ext_resource type="Script" path="res://core/telemetry_client.gd" id="7_tel"]
+[ext_resource type="Script" path="res://scenes/feedback_modal.gd" id="8_fb"]
+[ext_resource type="Script" path="res://core/multiplayer_client.gd" id="9_mp"]
+
+[node name="Main" type="Node2D"]
+script = ExtResource("1_main")
+
+[node name="SfxPlayer" type="Node" parent="."]
+script = ExtResource("5_sfx")
+
+[node name="TelemetryClient" type="Node" parent="."]
+script = ExtResource("7_tel")
+endpoint_url = "https://hexodus-production.up.railway.app/events"
+api_key = ""
+
+[node name="MultiplayerClient" type="Node" parent="."]
+script = ExtResource("9_mp")
+
+[node name="BoardView" type="Node2D" parent="."]
+script = ExtResource("2_board")
+
+[node name="Camera2D" type="Camera2D" parent="."]
+script = ExtResource("3_cam")
+
+[node name="HUD" type="CanvasLayer" parent="."]
+
+[node name="TopBar" type="PanelContainer" parent="HUD"]
+anchors_preset = 10
+anchor_right = 1.0
+offset_bottom = 58.0
+grow_horizontal = 2
+
+[node name="HBox" type="HBoxContainer" parent="HUD/TopBar"]
+layout_mode = 2
+theme_override_constants/separation = 5
+
+[node name="ModeLabel" type="Label" parent="HUD/TopBar/HBox"]
+layout_mode = 2
+text = "MIGHT"
+
+[node name="SeasonLabel" type="Label" parent="HUD/TopBar/HBox"]
+visible = false
+layout_mode = 2
+text = "HARVEST MOON"
+
+[node name="TurnLabel" type="Label" parent="HUD/TopBar/HBox"]
+layout_mode = 2
+text = "T1 | Azure | 1/2"
+
+[node name="StarsLabel" type="Label" parent="HUD/TopBar/HBox"]
+layout_mode = 2
+text = "★5 (+2)"
+
+[node name="ScoreBtn" type="Button" parent="HUD/TopBar/HBox"]
+layout_mode = 2
+text = "Pts: 0 vs 0"
+
+[node name="ReadyBtn" type="Button" parent="HUD/TopBar/HBox"]
+layout_mode = 2
+text = "Next (1)"
+
+[node name="Spacer" type="Control" parent="HUD/TopBar/HBox"]
+layout_mode = 2
+size_flags_horizontal = 3
+
+[node name="TechBtn" type="Button" parent="HUD/TopBar/HBox"]
+layout_mode = 2
+text = "Tech"
+
+[node name="ZoomOutBtn" type="Button" parent="HUD/TopBar/HBox"]
+layout_mode = 2
+text = "-"
+
+[node name="ZoomInBtn" type="Button" parent="HUD/TopBar/HBox"]
+layout_mode = 2
+text = "+"
+
+[node name="TipsToggleBtn" type="Button" parent="HUD/TopBar/HBox"]
+layout_mode = 2
+toggle_mode = true
+button_pressed = true
+text = "Tips: ON"
+
+[node name="SfxToggleBtn" type="Button" parent="HUD/TopBar/HBox"]
+layout_mode = 2
+toggle_mode = true
+button_pressed = false
+text = "Muted"
+
+[node name="HelpBtn" type="Button" parent="HUD/TopBar/HBox"]
+layout_mode = 2
+text = "?"
+
+[node name="NewGameBtn" type="Button" parent="HUD/TopBar/HBox"]
+layout_mode = 2
+text = "New Game"
+
+[node name="BottomBar" type="PanelContainer" parent="HUD"]
+anchors_preset = 12
+anchor_top = 1.0
+anchor_right = 1.0
+anchor_bottom = 1.0
+offset_top = -68.0
+grow_horizontal = 2
+grow_vertical = 0
+
+[node name="HBox" type="HBoxContainer" parent="HUD/BottomBar"]
+layout_mode = 2
+theme_override_constants/separation = 8
+
+[node name="StatusLabel" type="Label" parent="HUD/BottomBar/HBox"]
+custom_minimum_size = Vector2(220, 0)
+layout_mode = 2
+size_flags_horizontal = 3
+clip_text = true
+text = "Tap a unit, city, or resource inside your border."
+
+[node name="HealBtn" type="Button" parent="HUD/BottomBar/HBox"]
+visible = false
+layout_mode = 2
+text = "Recover (+HP)"
+
+[node name="HealAlliesBtn" type="Button" parent="HUD/BottomBar/HBox"]
+visible = false
+layout_mode = 2
+text = "Heal Allies (+4)"
+
+[node name="PromoteBtn" type="Button" parent="HUD/BottomBar/HBox"]
+visible = false
+layout_mode = 2
+text = "Promote (+5 HP)"
+
+[node name="DisbandBtn" type="Button" parent="HUD/BottomBar/HBox"]
+visible = false
+layout_mode = 2
+text = "Disband"
+
+[node name="HarvestBtn" type="Button" parent="HUD/BottomBar/HBox"]
+visible = false
+layout_mode = 2
+text = "Harvest"
+
+[node name="LumberHutBtn" type="Button" parent="HUD/BottomBar/HBox"]
+visible = false
+layout_mode = 2
+text = "Lumber Hut (3★)"
+
+[node name="ClearForestBtn" type="Button" parent="HUD/BottomBar/HBox"]
+visible = false
+layout_mode = 2
+text = "Clear Forest (+1★)"
+
+[node name="BurnForestBtn" type="Button" parent="HUD/BottomBar/HBox"]
+visible = false
+layout_mode = 2
+text = "Burn Forest (2★)"
+
+[node name="DestroyBtn" type="Button" parent="HUD/BottomBar/HBox"]
+visible = false
+layout_mode = 2
+text = "Demolish"
+
+[node name="PortBtn" type="Button" parent="HUD/BottomBar/HBox"]
+visible = false
+layout_mode = 2
+text = "Build Port (7★)"
+
+[node name="RoadBtn" type="Button" parent="HUD/BottomBar/HBox"]
+visible = false
+layout_mode = 2
+text = "Build Road (3★)"
+
+[node name="SawmillBtn" type="Button" parent="HUD/BottomBar/HBox"]
+visible = false
+layout_mode = 2
+text = "Sawmill (5★)"
+
+[node name="WindmillBtn" type="Button" parent="HUD/BottomBar/HBox"]
+visible = false
+layout_mode = 2
+text = "Windmill (5★)"
+
+[node name="ForgeBtn" type="Button" parent="HUD/BottomBar/HBox"]
+visible = false
+layout_mode = 2
+text = "Forge (5★)"
+
+[node name="MarketBtn" type="Button" parent="HUD/BottomBar/HBox"]
+visible = false
+layout_mode = 2
+text = "Market (5★)"
+
+[node name="TempleBtn" type="Button" parent="HUD/BottomBar/HBox"]
+visible = false
+layout_mode = 2
+text = "Temple (15★)"
+
+[node name="GrowForestBtn" type="Button" parent="HUD/BottomBar/HBox"]
+visible = false
+layout_mode = 2
+text = "Grow Forest (5★)"
+
+[node name="BridgeBtn" type="Button" parent="HUD/BottomBar/HBox"]
+visible = false
+layout_mode = 2
+text = "Bridge (5★)"
+
+[node name="MonumentBtn" type="Button" parent="HUD/BottomBar/HBox"]
+visible = false
+layout_mode = 2
+text = "Monument (+3 Pop)"
+
+[node name="UpgradeBox" type="HBoxContainer" parent="HUD/BottomBar/HBox"]
+layout_mode = 2
+theme_override_constants/separation = 6
+
+[node name="TrainBox" type="HBoxContainer" parent="HUD/BottomBar/HBox"]
+layout_mode = 2
+theme_override_constants/separation = 6
+
+[node name="EndTurnBtn" type="Button" parent="HUD/BottomBar/HBox"]
+layout_mode = 2
+text = "End Turn"
+
+[node name="PerkModal" type="PanelContainer" parent="HUD"]
+visible = false
+anchors_preset = 8
+anchor_left = 0.5
+anchor_top = 0.5
+anchor_right = 0.5
+anchor_bottom = 0.5
+offset_left = -200.0
+offset_top = -100.0
+offset_right = 200.0
+offset_bottom = 100.0
+grow_horizontal = 2
+grow_vertical = 2
+
+[node name="VBox" type="VBoxContainer" parent="HUD/PerkModal"]
+layout_mode = 2
+theme_override_constants/separation = 12
+
+[node name="TitleLabel" type="Label" parent="HUD/PerkModal/VBox"]
+layout_mode = 2
+horizontal_alignment = 1
+text = "City Leveled Up!"
+
+[node name="ChoiceABtn" type="Button" parent="HUD/PerkModal/VBox"]
+layout_mode = 2
+text = "Choice A"
+
+[node name="ChoiceBBtn" type="Button" parent="HUD/PerkModal/VBox"]
+layout_mode = 2
+text = "Choice B"
+
+[node name="TechModal" type="PanelContainer" parent="HUD"]
+visible = false
+anchors_preset = 8
+anchor_left = 0.5
+anchor_top = 0.5
+anchor_right = 0.5
+anchor_bottom = 0.5
+offset_left = -476.0
+offset_top = -324.0
+offset_right = 476.0
+offset_bottom = 324.0
+grow_horizontal = 2
+grow_vertical = 2
+script = ExtResource("6_tech")
+
+[node name="HelpModal" type="PanelContainer" parent="HUD"]
+visible = false
+anchors_preset = 8
+anchor_left = 0.5
+anchor_top = 0.5
+anchor_right = 0.5
+anchor_bottom = 0.5
+offset_left = -260.0
+offset_top = -200.0
+offset_right = 260.0
+offset_bottom = 200.0
+grow_horizontal = 2
+grow_vertical = 2
+
+[node name="VBox" type="VBoxContainer" parent="HUD/HelpModal"]
+layout_mode = 2
+theme_override_constants/separation = 10
+
+[node name="HelpText" type="Label" parent="HUD/HelpModal/VBox"]
+layout_mode = 2
+size_flags_vertical = 3
+autowrap_mode = 3
+text = "HOW TO PLAY (HEXODUS)
+
+• GOAL: Capture the enemy capital (Ignis) in the bottom-right corner.
+• HARVESTING: Tap Fruit/Game/Ore inside your shaded city borders to gain Population. (You start with Organization for Fruit.)
+• CITY LEVELING: Filling a city's pop bar increases Stars/turn and lets you pick a Perk (Workshop, Walls, Border Growth, or a Giant!).
+• SIEGE CAPTURE: Step onto a neutral Village or enemy City to siege it. Survive until the start of your next turn to capture it!
+• RECOVER: Damaged units that haven't moved can Recover (+4 HP in friendly territory, +2 outside).
+• TECH TREE: Spend Stars to unlock new resources, water embarking (Fishing), mountain Climbing, and stronger units."
+
+[node name="CloseHelpBtn" type="Button" parent="HUD/HelpModal/VBox"]
+layout_mode = 2
+text = "Got it!"
+
+[node name="StartTutBtn" type="Button" parent="HUD/HelpModal/VBox"]
+layout_mode = 2
+text = "Start Interactive Tutorial"
+
+[node name="OpenFeedbackBtn" type="Button" parent="HUD/HelpModal/VBox"]
+layout_mode = 2
+text = "Send Feedback"
+
+[node name="TutorialBanner" type="PanelContainer" parent="HUD"]
+visible = false
+anchors_preset = 5
+anchor_left = 0.5
+anchor_right = 0.5
+offset_left = -310.0
+offset_top = 66.0
+offset_right = 310.0
+offset_bottom = 122.0
+grow_horizontal = 2
+
+[node name="HBox" type="HBoxContainer" parent="HUD/TutorialBanner"]
+layout_mode = 2
+theme_override_constants/separation = 12
+
+[node name="TutLabel" type="Label" parent="HUD/TutorialBanner/HBox"]
+layout_mode = 2
+size_flags_horizontal = 3
+autowrap_mode = 3
+text = "Tutorial Step 1"
+
+[node name="SkipTutBtn" type="Button" parent="HUD/TutorialBanner/HBox"]
+layout_mode = 2
+text = "Skip"
+
+[node name="HelpBubble" type="PanelContainer" parent="HUD"]
+visible = false
+mouse_filter = 2
+offset_right = 270.0
+offset_bottom = 80.0
+
+[node name="Margin" type="MarginContainer" parent="HUD/HelpBubble"]
+layout_mode = 2
+mouse_filter = 2
+theme_override_constants/margin_left = 10
+theme_override_constants/margin_top = 8
+theme_override_constants/margin_right = 10
+theme_override_constants/margin_bottom = 8
+
+[node name="BubbleLabel" type="Label" parent="HUD/HelpBubble/Margin"]
+custom_minimum_size = Vector2(250, 0)
+layout_mode = 2
+mouse_filter = 2
+autowrap_mode = 3
+text = "Tip"
+
+[node name="SetupModal" type="PanelContainer" parent="HUD"]
+visible = false
+anchors_preset = 8
+anchor_left = 0.5
+anchor_top = 0.5
+anchor_right = 0.5
+anchor_bottom = 0.5
+offset_left = -400.0
+offset_top = -265.0
+offset_right = 400.0
+offset_bottom = 265.0
+grow_horizontal = 2
+grow_vertical = 2
+script = ExtResource("4_setup")
+
+[node name="SimModal" type="PanelContainer" parent="HUD"]
+visible = false
+anchors_preset = 8
+anchor_left = 0.5
+anchor_top = 0.5
+anchor_right = 0.5
+anchor_bottom = 0.5
+offset_left = -380.0
+offset_top = -220.0
+offset_right = 380.0
+offset_bottom = 220.0
+grow_horizontal = 2
+grow_vertical = 2
+
+[node name="VBox" type="VBoxContainer" parent="HUD/SimModal"]
+layout_mode = 2
+theme_override_constants/separation = 12
+
+[node name="SimText" type="Label" parent="HUD/SimModal/VBox"]
+layout_mode = 2
+size_flags_vertical = 3
+text = "Running simulation..."
+
+[node name="CloseSimBtn" type="Button" parent="HUD/SimModal/VBox"]
+layout_mode = 2
+text = "Close"
+
+[node name="VictoryModal" type="PanelContainer" parent="HUD"]
+visible = false
+anchors_preset = 8
+anchor_left = 0.5
+anchor_top = 0.5
+anchor_right = 0.5
+anchor_bottom = 0.5
+offset_left = -280.0
+offset_top = -185.0
+offset_right = 280.0
+offset_bottom = 185.0
+grow_horizontal = 2
+grow_vertical = 2
+
+[node name="VBox" type="VBoxContainer" parent="HUD/VictoryModal"]
+layout_mode = 2
+theme_override_constants/separation = 12
+
+[node name="HeaderRow" type="HBoxContainer" parent="HUD/VictoryModal/VBox"]
+layout_mode = 2
+
+[node name="VictoryTitle" type="Label" parent="HUD/VictoryModal/VBox/HeaderRow"]
+layout_mode = 2
+size_flags_horizontal = 3
+horizontal_alignment = 1
+theme_override_font_sizes/font_size = 22
+text = "VICTORY!"
+
+[node name="CloseVictoryBtn" type="Button" parent="HUD/VictoryModal/VBox/HeaderRow"]
+custom_minimum_size = Vector2(36, 30)
+layout_mode = 2
+text = "✕"
+
+[node name="VictoryStats" type="Label" parent="HUD/VictoryModal/VBox"]
+layout_mode = 2
+size_flags_vertical = 3
+text = "Match Stats"
+
+[node name="BtnRow" type="HBoxContainer" parent="HUD/VictoryModal/VBox"]
+layout_mode = 2
+theme_override_constants/separation = 10
+
+[node name="InspectMapBtn" type="Button" parent="HUD/VictoryModal/VBox/BtnRow"]
+layout_mode = 2
+size_flags_horizontal = 3
+text = "View Map"
+
+[node name="PlayAgainBtn" type="Button" parent="HUD/VictoryModal/VBox/BtnRow"]
+layout_mode = 2
+size_flags_horizontal = 3
+text = "Play Again"
+
+[node name="NewSetupBtn" type="Button" parent="HUD/VictoryModal/VBox/BtnRow"]
+layout_mode = 2
+size_flags_horizontal = 3
+text = "New Game"
+
+[node name="VicFeedbackBtn" type="Button" parent="HUD/VictoryModal/VBox/BtnRow"]
+layout_mode = 2
+size_flags_horizontal = 3
+text = "Feedback"
+
+[node name="FeedbackModal" type="PanelContainer" parent="HUD"]
+visible = false
+anchors_preset = 8
+anchor_left = 0.5
+anchor_top = 0.5
+anchor_right = 0.5
+anchor_bottom = 0.5
+offset_left = -240.0
+offset_top = -190.0
+offset_right = 240.0
+offset_bottom = 190.0
+grow_horizontal = 2
+grow_vertical = 2
+script = ExtResource("8_fb")

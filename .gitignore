@@ -1,5 +1,17 @@
+# Python / Railway backend
 __pycache__/
 *.pyc
-*.db
 .venv/
+*.db
 .env
+
+# Godot 4 client
+**/.godot/
+**/build/
+**/export/
+**/secrets.cfg
+secrets.cfg
+*.translation
+*.ipa
+*.xcodeproj/
+*.xcworkspace/

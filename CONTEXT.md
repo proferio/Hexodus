@@ -8,14 +8,15 @@ Hexodus is an isometric turn-based 4X strategy game (inspired by Polytopia with 
 
 ## 1. Repository & Hosting Topology
 
-> **Important Git Note:** Only the `backend/` subdirectory is currently a Git repository tracked on GitHub. The Godot client directory (`poly-strategy/`) has **no `.git` directory yet** and is not yet pushed to GitHub.
+> **Unified Git Repository:** Both the Railway FastAPI backend (at repo root) and the Godot 4.7.2 client (under `client/`) now live in the single public GitHub repo `https://github.com/proferio/Hexodus.git` (`main`). API credentials are externalized into gitignored `client/secrets.cfg`.
 
 | Component | Local Path / Remote | Status |
 |---|---|---|
-| **Godot Client (local)** | `C:\Users\MACN\.gemini\antigravity\scratch\poly-strategy` | Active source (not yet in Git) |
-| **Backend Git Repo** | `C:\Users\MACN\.gemini\antigravity\scratch\poly-strategy\backend` -> `https://github.com/proferio/Hexodus.git` (`main`) | Tracked & synced |
-| **Live Backend (Railway)** | `https://hexodus-production.up.railway.app` | Live `v0.2.0` (auto-deploys on push to `proferio/Hexodus` `main`) |
-| **Windows Releases** | `C:\Users\MACN\.gemini\antigravity\scratch\poly-strategy\build\` (`Hexodus.exe`, `Hexodus_0.2.zip`, `Hexodus-Windows.zip`) | Built from v0.2 (needs re-export for 3 post-export fixes — see Section 5) |
+| **Unified Git Repo (Client + Backend)** | `C:\Users\MACN\.gemini\antigravity\scratch\Hexodus` -> `https://github.com/proferio/Hexodus.git` (`main`) | Tracked & synced |
+| **Godot Client Root** | `C:\Users\MACN\.gemini\antigravity\scratch\Hexodus\client` (`project.godot`) | Tracked in Git under `client/` |
+| **Backend (Railway Auto-Deploy Root)** | `C:\Users\MACN\.gemini\antigravity\scratch\Hexodus` (`main.py`, `Procfile`, `requirements.txt`) | Live `v0.2.0` (auto-deploys on push to `main`) |
+| **Local Secret Config (gitignored)** | `client/secrets.cfg` (template: `client/secrets.cfg.example`) | Local-only (also falls back to `user://secrets.cfg` or `HEXODUS_API_KEY`) |
+| **Legacy Pre-Move Folder** | `C:\Users\MACN\.gemini\antigravity\scratch\poly-strategy` | Superseded by `Hexodus\client` (holds previous `build/` zips) |
 | **Runtime User Data (Windows)** | `%APPDATA%\Godot\app_userdata\Hexodus\` (`autosave.json`, `profile.json`, `mp_profile.json`, `match_logs\*.jsonl`, `feedback.jsonl`, `settings.cfg`, `visual_style.cfg`) | Local client persistence (`user://`) |
 
 ### Railway Environment Variables
@@ -35,27 +36,27 @@ Hexodus is an isometric turn-based 4X strategy game (inspired by Polytopia with 
 
 ### Run Headless Regression Suite (Client + Engine + AI + UI)
 ```powershell
-& "C:\Path\To\Godot_v4.7.2-stable_win64_console.exe" --headless --path "C:\Users\MACN\.gemini\antigravity\scratch\poly-strategy" --script tests/regression_checks.gd
+& "C:\Path\To\Godot_v4.7.2-stable_win64_console.exe" --headless --path "C:\Users\MACN\.gemini\antigravity\scratch\Hexodus\client" --script tests/regression_checks.gd
 ```
 Expect exit code `0`, zero `SCRIPT ERROR` / `ERROR:` lines, and `ALL REGRESSION CHECKS PASSED`.
 
 ### Export Standalone Windows Build & Package Zip
 ```powershell
-& "C:\Path\To\Godot_v4.7.2-stable_win64_console.exe" --headless --path "C:\Users\MACN\.gemini\antigravity\scratch\poly-strategy" --export-release "Windows Desktop" "build/Hexodus.exe"
-Compress-Archive -Path "build\Hexodus.exe", "build\RELEASE_NOTES_0.2.txt" -DestinationPath "build\Hexodus_0.2.zip" -Force
+& "C:\Path\To\Godot_v4.7.2-stable_win64_console.exe" --headless --path "C:\Users\MACN\.gemini\antigravity\scratch\Hexodus\client" --export-release "Windows Desktop" "build/Hexodus.exe"
+Compress-Archive -Path "client\build\Hexodus.exe", "client\build\RELEASE_NOTES_0.2.txt" -DestinationPath "client\build\Hexodus_0.2.zip" -Force
 ```
-*(Preset `Windows Desktop` excludes `backend/*,tests/*` and embeds the `.pck` into `Hexodus.exe`.)*
+*(Preset `Windows Desktop` includes `secrets.cfg`, excludes `backend/*,tests/*`, and embeds the `.pck` into `Hexodus.exe`.)*
 
 ### Run Backend Locally
 ```bash
-cd backend
+cd Hexodus   # repo root contains main.py, Procfile, requirements.txt
 python -m venv .venv && source .venv/bin/activate   # or .venv\Scripts\activate on Windows
 pip install -r requirements.txt
 export DB_PATH=./poly_strategy.db
 export API_KEY=dev-local-key
 uvicorn main:app --host 0.0.0.0 --port 8000 --reload
 ```
-Deployments to `https://hexodus-production.up.railway.app` trigger automatically whenever `backend/` commits are pushed to `origin main` on `https://github.com/proferio/Hexodus.git`. `Procfile` runs:
+Deployments to `https://hexodus-production.up.railway.app` trigger automatically whenever commits are pushed to `origin main` on `https://github.com/proferio/Hexodus.git`. `Procfile` runs:
 ```
 web: uvicorn main:app --host 0.0.0.0 --port ${PORT:-8000}
 ```
@@ -144,8 +145,7 @@ All recent features are implemented and verified passing `tests/regression_check
      2. Cross-city / cross-tribe Sawmill, Windmill, Forge & Market synergy (`core/game_engine.gd`)
      3. Construction-tech requirement for Demolish (`core/game_engine.gd`, `core/game_types.gd`)
    - Re-run `--export-release "Windows Desktop"` and re-zip before distributing to new testers.
-2. **Put the Full Godot Client Under Git:**
-   - Initialize Git in `C:\Users\MACN\.gemini\antigravity\scratch\poly-strategy` (or unify client + `backend/` into `proferio/Hexodus` with Railway's Root Directory set to `backend/`, or push client to a dedicated repo like `proferio/Hexodus-Client`) so client code and binaries aren't local-only.
+2. ~~**Put the Full Godot Client Under Git**~~ *(Completed 2026-12-28: moved under `client/` in `proferio/Hexodus`, API key externalized to gitignored `client/secrets.cfg`, open `C:\Users\MACN\.gemini\antigravity\scratch\Hexodus\client\project.godot` in Godot going forward.)*
 3. **Minor UI Width Polish on Narrow Screens:**
    - In screenshots around `1024px` width, the far-right `Menu ▾` button in TopBar sits very close to the viewport edge; slightly trimming chip widths / button padding will ensure zero edge clipping on all 4:3 iPads.
 4. **iPad TestFlight Build & Physical Touch QA:**
