@@ -1693,7 +1693,7 @@ func _test_whale_visibility_indicators() -> void:
 	_assert("Whale" in mv_msg and "+10★" in mv_msg, "Moving unit onto Whale reports Whale (+10★) banner reminder")
 
 	# 2. BoardView draws Whale tile rings and floating unit badge ("HUNT +10★!" / "WHALE +10★")
-	var bv_src := FileAccess.get_file_as_string("res://scenes/board_view.gd")
+	var bv_src := FileAccess.get_file_as_string("res://scenes/board_view.gd").replace("\r\n", "\n")
 	_assert("\"HUNT +10★!\"" in bv_src and "\"WHALE +10★\"" in bv_src and "tile.resource == GameTypes.ResourceType.WHALE" in bv_src, "BoardView renders prominent Whale tile outline and floating unit badge")
 
 	# 3. main.gd uses _btn_whale_style, shows "+10★" on Hunt Whale CTA, and reminds player when selecting unit on Whale
@@ -1706,7 +1706,7 @@ func _test_naval_visual_distinction() -> void:
 		"unit_key == \"boat\"" in mod_src and "unit_key == \"submarine\"" in mod_src and "unit_key == \"scout_ship\"" in mod_src and "twin-mast" in mod_src,
 		"Modern style _draw_naval separates Raft, Submarine, Scout Ship, and twin-mast Bomber Ship"
 	)
-	var bv_src := FileAccess.get_file_as_string("res://scenes/board_view.gd")
+	var bv_src := FileAccess.get_file_as_string("res://scenes/board_view.gd").replace("\r\n", "\n")
 	_assert(
 		"target_uh = 48.0" in bv_src and "elif unit_key == \"boat\":\n\t\t\t\t\ttarget_uh = 26.0" in bv_src and "not is_modern and unit_key == \"bomber_ship\"" in bv_src,
 		"Classic style scales Bomber Ship (48px) clearly above Raft (26px) with bow bomb emblem"
@@ -1820,7 +1820,7 @@ func _test_autosave_water_ai_undo_and_reference() -> void:
 	main.board_view.set_state(main.state)
 	main.board_view.set_visual_style(BoardView.VisualStyle.MODERN)
 	main.board_view.set_state(main.state)
-	var bv_src := FileAccess.get_file_as_string("res://scenes/board_view.gd")
+	var bv_src := FileAccess.get_file_as_string("res://scenes/board_view.gd").replace("\r\n", "\n")
 	var mod_src := FileAccess.get_file_as_string("res://scenes/board_style_modern.gd")
 	_assert(main.board_view.has_method("_draw_ship_passenger_badge") and "MIND_BENDER" in bv_src and "CLOAK" in bv_src and "MIND_BENDER" in mod_src and "CLOAK" in mod_src, "BoardView and Modern style draw distinct badges/passengers for Mind Bender and Cloak on boats")
 

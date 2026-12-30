@@ -18,6 +18,7 @@ var selected_pos := Vector2i(-1, -1)
 var tutorial_target_pos := Vector2i(-1, -1)
 var hovered_pos := Vector2i(-1, -1)
 var pinned_preview_pos := Vector2i(-1, -1)
+var kbd_target_pos := Vector2i(-1, -1)
 var valid_moves: Array[Vector2i] = []
 var attack_targets: Array[Vector2i] = []
 var threat_moves: Array[Vector2i] = []
@@ -246,9 +247,15 @@ func set_pinned_preview(p_pos: Vector2i) -> void:
 		pinned_preview_pos = p_pos
 		_queue_overlay_redraw()
 
+func set_kbd_target(pos: Vector2i) -> void:
+	kbd_target_pos = pos
+	pinned_preview_pos = pos if (pos in attack_targets) else Vector2i(-1, -1)
+	_queue_overlay_redraw()
+
 func set_selection(p_pos: Vector2i, p_moves: Array[Vector2i], p_targets: Array[Vector2i], rebuild_caches: bool = true) -> void:
 	selected_pos = p_pos
 	pinned_preview_pos = Vector2i(-1, -1)
+	kbd_target_pos = Vector2i(-1, -1)
 	valid_moves = p_moves
 	attack_targets = p_targets
 	_valid_moves_set.clear()
@@ -876,6 +883,20 @@ func _draw_overlay(ov: CanvasItem) -> void:
 		tt_pts.append(tt_pts[0])
 		ov.draw_polyline(tt_pts, Color(0.25, 1.0, 0.45, 1.0), 3.5, true)
 		ov.draw_string(_font, tc + Vector2(-24.0, -34.0), "TAP HERE", HORIZONTAL_ALIGNMENT_LEFT, -1, 12, Color(0.40, 1.0, 0.55))
+
+	# Keyboard tactical target reticle (arrow keys + Space)
+	if state.in_bounds(kbd_target_pos) and (kbd_target_pos in valid_moves or kbd_target_pos in attack_targets):
+		var ktc := _tile_overlay_pos(kbd_target_pos)
+		var is_atk := kbd_target_pos in attack_targets
+		var col := Color(1.0, 0.86, 0.25, 1.0) if is_atk else Color(0.28, 0.96, 1.0, 1.0)
+		var k_fill := _diamond_pts(ktc, 0.86)
+		ov.draw_colored_polygon(k_fill, Color(col.r, col.g, col.b, 0.22))
+		var k_outer := _diamond_pts(ktc, 0.98)
+		k_outer.append(k_outer[0])
+		ov.draw_polyline(k_outer, col, 3.6, true)
+		var k_inner := _diamond_pts(ktc, 0.72)
+		k_inner.append(k_inner[0])
+		ov.draw_polyline(k_inner, Color(1.0, 1.0, 1.0, 0.9), 1.8, true)
 
 	# Selected tile highlight + owning city glow
 	if state.in_bounds(selected_pos) and GameEngine.is_tile_explored(state, view_pid, selected_pos):

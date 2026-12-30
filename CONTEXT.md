@@ -139,19 +139,18 @@ All recent features are implemented and verified passing `tests/regression_check
 
 ## 5. Pending Tasks & Next Steps
 
-1. **Re-export Windows Build (`v0.2.1` or refresh `v0.2`):**
-   - `build/Hexodus.exe` and `build/Hexodus_0.2.zip` were exported right *before* the last three fixes:
-     1. Non-overlapping `TechTreeModal` card spacing (`scenes/tech_tree_modal.gd`)
-     2. Cross-city / cross-tribe Sawmill, Windmill, Forge & Market synergy (`core/game_engine.gd`)
-     3. Construction-tech requirement for Demolish (`core/game_engine.gd`, `core/game_types.gd`)
-   - Re-run `--export-release "Windows Desktop"` and re-zip before distributing to new testers.
-2. ~~**Put the Full Godot Client Under Git**~~ *(Completed 2026-12-28: moved under `client/` in `proferio/Hexodus`, API key externalized to gitignored `client/secrets.cfg`, open `C:\Users\MACN\.gemini\antigravity\scratch\Hexodus\client\project.godot` in Godot going forward.)*
-3. **Minor UI Width Polish on Narrow Screens:**
-   - In screenshots around `1024px` width, the far-right `Menu ▾` button in TopBar sits very close to the viewport edge; slightly trimming chip widths / button padding will ensure zero edge clipping on all 4:3 iPads.
-4. **iPad TestFlight Build & Physical Touch QA:**
-   - Export `[preset.1]` (`build/ios/Hexodus.xcodeproj`) on macOS, configure Apple Team ID / signing in Xcode, verify notch/home-bar safe areas, pinch/pan responsiveness, and touch targets on a physical iPad, then upload to TestFlight.
-5. **Backend Security Hardening Before Public Launch:**
-   - Right now client `MultiplayerClient` / `TelemetryClient` share the same `API_KEY` used by `/admin` and `/stats`. Before public App Store release, split `ADMIN_API_KEY` from the public client gameplay key and add basic rate limiting on `/matches`, `/scores`, and `/events`.
-6. **Future Gameplay Polish (Optional):**
+> **Release Priority Shift (2026-12-30):** Primary release target is now **PC / Steam** (Windows desktop with borderless fullscreen by default + Windowed toggle via `F11` / `Alt+Enter`, `Menu ▾`, and Title screen, saved in `user://settings.cfg`). iPad / iOS support (`stretch/aspect="expand"`, `export_presets.cfg` `[preset.1]`, safe-area margins) is intentionally preserved as a secondary platform option.
+
+1. **Steam / Windows Desktop Polish & Re-export (`v0.2.1`):**
+   - Desktop display mode added (`Borderless Fullscreen` default on PC + `Windowed` toggle + `Quit to Desktop` in Title & `Menu ▾`, hidden on iOS/Android).
+   - Re-run `--export-release "Windows Desktop"` and re-zip to include the latest fixes (`TechTreeModal` spacing, cross-city synergy, Construction-gated Demolish, and Fullscreen/Windowed mode).
+   - Optional next step for Steam: integrate Steamworks (`GodotSteam`) for Steam Overlay, Cloud Saves, and Achievements.
+2. ~~**Put the Full Godot Client Under Git**~~ *(Completed 2026-12-28: moved under `client/` in `proferio/Hexodus`, API key externalized to gitignored `client/secrets.cfg`, open `client/project.godot` in Godot going forward.)*
+3. **Backend Security Hardening Before Public Launch (Steam / Public):**
+   - Right now client `MultiplayerClient` / `TelemetryClient` share the same `API_KEY` used by `/admin` and `/stats`. Before public release, split `ADMIN_API_KEY` from the public client gameplay key and add basic rate limiting on `/matches`, `/scores`, and `/events`.
+4. **Deferred — iPad TestFlight Build & Narrow-Screen Polish (Kept Ready):**
+   - Slightly trim TopBar chip widths / padding around `1024px` width for 4:3 iPads.
+   - Export `[preset.1]` (`build/ios/Hexodus.xcodeproj`) on macOS when ready to ship on iPad as well.
+5. **Future Gameplay Polish (Optional):**
    - Review fresh `match_logs/` from `v0.2+` games after combined-arms/surrender updates.
    - Revisit and optionally re-enable balanced `SEASONS_ENABLED` rules later if desired.

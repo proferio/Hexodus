@@ -92,6 +92,12 @@ var selected_pos := Vector2i(-1, -1)
 var _current_perk_a: int = -1
 var _current_perk_b: int = -1
 var _tips_enabled: bool = true
+var _fullscreen_enabled: bool = true
+var _edge_scroll_enabled: bool = true
+var _actions_near_tile: bool = true
+var _floating_actions_panel: PanelContainer = null
+var _floating_actions_title: Label = null
+var _floating_actions_grid: GridContainer = null
 var _match_mode: int = GameTypes.GameMode.MIGHT
 var _match_size: int = 20
 var _match_diff: int = GameTypes.Difficulty.NORMAL
@@ -150,6 +156,7 @@ var _last_action_tile := Vector2i(-1, -1)
 var _autosave_timer: Timer
 var _sel_moves: Array[Vector2i] = []
 var _sel_targets: Array[Vector2i] = []
+var _kbd_target_pos := Vector2i(-1, -1)
 var _is_title_preview: bool = false
 var _undo_snapshot: String = ""
 var _undo_btn: Button
@@ -167,9 +174,14 @@ func _ready() -> void:
 	_autosave_timer.timeout.connect(func(): _autosave_if_solo(true))
 	add_child(_autosave_timer)
 	camera.board_tapped.connect(_on_board_tapped)
+	camera.board_right_clicked.connect(_on_board_right_clicked)
 	camera.board_long_pressed.connect(_on_board_long_pressed)
 	camera.board_long_press_released.connect(_on_board_long_press_released)
-	camera.zoom_changed.connect(func(_z: float): _update_help_bubble())
+	camera.zoom_changed.connect(func(_z: float):
+		_update_help_bubble()
+		_reposition_floating_actions()
+	)
+	camera.camera_moved.connect(_reposition_floating_actions)
 	end_turn_btn.pressed.connect(_on_end_turn_pressed)
 	new_game_btn.pressed.connect(_on_open_setup_modal)
 	ready_btn.pressed.connect(_on_next_ready_unit_pressed)
@@ -268,9 +280,11 @@ func _ready() -> void:
 	_load_visual_style_pref()
 
 	_load_tutorial_pref()
+	_load_and_apply_display_pref()
 	_init_setup_options()
 	_apply_readable_panel_styles()
 	_setup_bottom_action_bar()
+	_setup_floating_actions_ui()
 	_apply_safe_area_margins()
 	get_viewport().size_changed.connect(_apply_safe_area_margins)
 	var saved := SaveManager.load_game()
@@ -1147,6 +1161,7 @@ func _refresh_selection_and_hud(status_msg: String, state_changed: bool = true) 
 			targets = GameEngine.get_attackable_targets(state, selected_unit)
 	_sel_moves = moves
 	_sel_targets = targets
+	_kbd_target_pos = Vector2i(-1, -1)
 
 	if state.pending_notices.size() > 0:
 		var notice := state.pending_notices[0]
@@ -1503,9 +1518,10 @@ func _refresh_selection_and_hud(status_msg: String, state_changed: bool = true) 
 			if ch is Button and (ch as Button).visible:
 				action_count += 1
 	var has_actions := action_count > 0
+	var use_floating := _is_desktop_platform() and _actions_near_tile and has_actions and state.in_bounds(selected_pos)
 	if _action_scroll != null:
-		_action_scroll.visible = has_actions
-		if has_actions:
+		_action_scroll.visible = has_actions and not use_floating
+		if has_actions and not use_floating:
 			if action_count <= 2:
 				status_label.custom_minimum_size = Vector2(220, 0)
 				status_label.size_flags_horizontal = Control.SIZE_EXPAND_FILL
@@ -1518,8 +1534,10 @@ func _refresh_selection_and_hud(status_msg: String, state_changed: bool = true) 
 		else:
 			status_label.custom_minimum_size = Vector2(220, 0)
 			status_label.size_flags_horizontal = Control.SIZE_EXPAND_FILL
-			_last_action_tile = Vector2i(-1, -1)
+			if not has_actions:
+				_last_action_tile = Vector2i(-1, -1)
 		call_deferred("_sync_action_scroll_arrows")
+	_refresh_floating_actions(use_floating)
 
 	# Level-up perk modal
 	if state.pending_level_ups.size() > 0:
@@ -1685,7 +1703,9 @@ func _setup_title_screen(has_saved: bool) -> void:
 	var ch_today: Dictionary = WeeklyChallengeScript.get_today_challenge()
 	var ch_sum: Dictionary = _profile.get_weekly_challenge_summary(WeeklyChallengeScript.get_week_key())
 	var ch_label := "Weekly Challenge · %s (%d pts)" % [str(ch_today.get("title", "Daily")), int(ch_sum.get("total_points", 0))]
-	_title_overlay.setup(has_saved, state, ch_label, _profile)
+	_title_overlay.setup(has_saved, state, ch_label, _profile, _is_desktop_platform(), _fullscreen_enabled)
+	_title_overlay.toggle_fullscreen_pressed.connect(_toggle_fullscreen)
+	_title_overlay.quit_pressed.connect(_quit_to_desktop)
 	_title_overlay.new_solo_pressed.connect(func():
 		setup_modal.set_can_resign(state != null and state.winner_id == -1 and not _is_title_preview)
 		setup_modal.open_tab(0)
@@ -1864,12 +1884,192 @@ func _open_challenge_modal() -> void:
 		return
 	_challenge_modal.open(_profile)
 
+func _is_text_input_focused() -> bool:
+	var fo := get_viewport().gui_get_focus_owner()
+	return fo is LineEdit or fo is TextEdit
+
+func _is_any_modal_open() -> bool:
+	return (
+		(state != null and state.pending_level_ups.size() > 0)
+		or tech_modal.visible
+		or help_modal.visible
+		or setup_modal.visible
+		or sim_modal.visible
+		or victory_modal.visible
+		or feedback_modal.visible
+		or (_diplo_modal != null and _diplo_modal.visible)
+		or (_leaderboard_modal != null and _leaderboard_modal.visible)
+		or (_challenge_modal != null and _challenge_modal.visible)
+		or (_title_overlay != null and _title_overlay.visible)
+		or (_confirm_overlay != null and _confirm_overlay.visible)
+	)
+
+func _on_board_right_clicked(world_pos: Vector2) -> void:
+	if state == null or _ai_playing or _is_online_waiting() or state.winner_id != -1 or _is_any_modal_open():
+		return
+	var pos := board_view.screen_to_tile(world_pos)
+	var selected_unit := state.get_unit_at(selected_pos) if state.in_bounds(selected_pos) else null
+	if selected_unit != null and selected_unit.owner_id == state.current_player_id and (pos in _sel_targets or pos in _sel_moves):
+		_on_board_tapped(world_pos)
+		return
+	if selected_pos != Vector2i(-1, -1):
+		selected_pos = Vector2i(-1, -1)
+		sfx.play("tap")
+		_refresh_selection_and_hud("", false)
+
+func _has_ready_selected_unit() -> bool:
+	return (
+		state != null
+		and not _ai_playing
+		and not _is_online_waiting()
+		and state.winner_id == -1
+		and state.in_bounds(selected_pos)
+		and (not _sel_moves.is_empty() or not _sel_targets.is_empty())
+	)
+
+func _step_kbd_target(dir_screen: Vector2) -> bool:
+	if not _has_ready_selected_unit():
+		return false
+	var candidates: Array[Vector2i] = []
+	for p: Vector2i in _sel_moves:
+		if not (p in candidates):
+			candidates.append(p)
+	for p: Vector2i in _sel_targets:
+		if not (p in candidates):
+			candidates.append(p)
+	if candidates.is_empty():
+		return false
+	var origin: Vector2i = _kbd_target_pos if (_kbd_target_pos in candidates) else selected_pos
+	var origin_w := board_view.tile_to_world(origin)
+	var best := Vector2i(-1, -1)
+	var best_score := 1e18
+	for c: Vector2i in candidates:
+		if c == origin:
+			continue
+		var delta := board_view.tile_to_world(c) - origin_w
+		var forward := delta.dot(dir_screen)
+		if forward <= 4.0:
+			continue
+		var perp := absf(delta.cross(dir_screen))
+		var score := delta.length() + perp * 1.35
+		if score < best_score:
+			best_score = score
+			best = c
+	if best == Vector2i(-1, -1) and _kbd_target_pos == Vector2i(-1, -1):
+		var best_dot := -1e18
+		for c: Vector2i in candidates:
+			var d := (board_view.tile_to_world(c) - origin_w).dot(dir_screen)
+			if d > best_dot:
+				best_dot = d
+				best = c
+	if best == Vector2i(-1, -1):
+		return true
+	_kbd_target_pos = best
+	board_view.set_kbd_target(_kbd_target_pos)
+	sfx.play("tap")
+	return true
+
 func _unhandled_input(event: InputEvent) -> void:
-	if event is InputEventKey and event.pressed and not event.echo and event.keycode == KEY_Z and event.is_command_or_control_pressed():
-		if _undo_snapshot != "" and not _ai_playing and _online_match_id == "":
-			_on_undo_move_pressed()
+	if event is InputEventKey and event.pressed and not event.echo:
+		if _is_desktop_platform() and (event.keycode == KEY_F11 or (event.alt_pressed and (event.keycode == KEY_ENTER or event.keycode == KEY_KP_ENTER))):
+			_toggle_fullscreen()
 			get_viewport().set_input_as_handled()
 			return
+		if event.keycode == KEY_Z and event.is_command_or_control_pressed():
+			if _undo_snapshot != "" and not _ai_playing and _online_match_id == "":
+				_on_undo_move_pressed()
+				get_viewport().set_input_as_handled()
+				return
+		if not _is_text_input_focused() and not event.is_command_or_control_pressed() and not event.alt_pressed:
+			if event.keycode == KEY_F1:
+				start_tut_btn.text = "Play Tutorial Match"
+				help_modal.visible = not help_modal.visible
+				get_viewport().set_input_as_handled()
+				return
+			if not _is_any_modal_open() and state != null:
+				if _has_ready_selected_unit():
+					match event.keycode:
+						KEY_LEFT:
+							_step_kbd_target(Vector2(-1.0, 0.0))
+							get_viewport().set_input_as_handled()
+							return
+						KEY_RIGHT:
+							_step_kbd_target(Vector2(1.0, 0.0))
+							get_viewport().set_input_as_handled()
+							return
+						KEY_UP:
+							_step_kbd_target(Vector2(0.0, -1.0))
+							get_viewport().set_input_as_handled()
+							return
+						KEY_DOWN:
+							_step_kbd_target(Vector2(0.0, 1.0))
+							get_viewport().set_input_as_handled()
+							return
+				match event.keycode:
+					KEY_TAB:
+						_on_next_ready_unit_pressed()
+						get_viewport().set_input_as_handled()
+						return
+					KEY_SPACE:
+						if _kbd_target_pos != Vector2i(-1, -1) and (_kbd_target_pos in _sel_moves or _kbd_target_pos in _sel_targets):
+							var target_world := board_view.tile_to_world(_kbd_target_pos)
+							_on_board_tapped(target_world)
+						else:
+							_on_next_ready_unit_pressed()
+						get_viewport().set_input_as_handled()
+						return
+					KEY_ENTER, KEY_KP_ENTER:
+						_on_end_turn_pressed()
+						get_viewport().set_input_as_handled()
+						return
+					KEY_T:
+						_on_open_tech_modal()
+						get_viewport().set_input_as_handled()
+						return
+					KEY_P:
+						_open_diplomacy_modal()
+						get_viewport().set_input_as_handled()
+						return
+					KEY_C:
+						_on_next_city_pressed()
+						get_viewport().set_input_as_handled()
+						return
+					KEY_L:
+						if _event_log_panel != null:
+							_event_log_panel.visible = not _event_log_panel.visible
+							if _event_log_panel.visible:
+								_refresh_event_log_panel()
+						get_viewport().set_input_as_handled()
+						return
+					KEY_R:
+						_open_leaderboard_modal()
+						get_viewport().set_input_as_handled()
+						return
+					KEY_H:
+						var my_pid: int = _online_slot if _online_slot >= 0 else 0
+						var cap := GameEngine.get_player_capital(state, my_pid)
+						if cap != null:
+							camera.position = board_view.tile_to_world(cap.pos).clamp(camera.min_bounds, camera.max_bounds)
+							selected_pos = cap.pos
+							_refresh_selection_and_hud("Centered on capital.", false)
+						get_viewport().set_input_as_handled()
+						return
+					KEY_EQUAL, KEY_PLUS, KEY_KP_ADD:
+						camera.zoom_by(1.18)
+						get_viewport().set_input_as_handled()
+						return
+					KEY_MINUS, KEY_KP_SUBTRACT:
+						camera.zoom_by(0.85)
+						get_viewport().set_input_as_handled()
+						return
+				var hotkey_idx := -1
+				if event.keycode >= KEY_1 and event.keycode <= KEY_9:
+					hotkey_idx = event.keycode - KEY_1
+				elif event.keycode >= KEY_KP_1 and event.keycode <= KEY_KP_9:
+					hotkey_idx = event.keycode - KEY_KP_1
+				if hotkey_idx >= 0 and _trigger_action_hotkey(hotkey_idx):
+					get_viewport().set_input_as_handled()
+					return
 	if event.is_action_pressed("ui_cancel"):
 		if _confirm_overlay != null and _confirm_overlay.visible:
 			_confirm_overlay.visible = false
@@ -1908,6 +2108,15 @@ func _unhandled_input(event: InputEvent) -> void:
 			get_viewport().set_input_as_handled()
 		elif setup_modal.visible:
 			setup_modal.visible = false
+			get_viewport().set_input_as_handled()
+		elif _kbd_target_pos != Vector2i(-1, -1):
+			_kbd_target_pos = Vector2i(-1, -1)
+			board_view.set_kbd_target(Vector2i(-1, -1))
+			get_viewport().set_input_as_handled()
+		elif selected_pos != Vector2i(-1, -1):
+			selected_pos = Vector2i(-1, -1)
+			sfx.play("tap")
+			_refresh_selection_and_hud("", false)
 			get_viewport().set_input_as_handled()
 
 func _setup_diplomacy_ui() -> void:
@@ -2141,6 +2350,13 @@ func _setup_header_ui() -> void:
 	pop.add_item("Music: ON", 6)
 	pop.add_item("Zoom In (+)", 0)
 	pop.add_item("Zoom Out (-)", 1)
+	if _is_desktop_platform():
+		pop.add_separator()
+		pop.add_item("Display: Fullscreen (F11)", 7)
+		pop.add_item("Edge Scroll: ON", 9)
+		pop.add_item("Actions: Near Tile", 10)
+		pop.add_separator()
+		pop.add_item("Quit to Desktop", 8)
 	pop.about_to_popup.connect(func():
 		var tips_idx := pop.get_item_index(2)
 		if tips_idx >= 0:
@@ -2148,6 +2364,15 @@ func _setup_header_ui() -> void:
 		var music_idx := pop.get_item_index(6)
 		if music_idx >= 0 and sfx != null:
 			pop.set_item_text(music_idx, "Music: ON" if sfx.music_enabled else "Music: OFF")
+		var disp_idx := pop.get_item_index(7)
+		if disp_idx >= 0:
+			pop.set_item_text(disp_idx, "Display: Fullscreen (F11)" if _fullscreen_enabled else "Display: Windowed (F11)")
+		var edge_idx := pop.get_item_index(9)
+		if edge_idx >= 0:
+			pop.set_item_text(edge_idx, "Edge Scroll: ON" if _edge_scroll_enabled else "Edge Scroll: OFF")
+		var act_idx := pop.get_item_index(10)
+		if act_idx >= 0:
+			pop.set_item_text(act_idx, "Actions: Near Tile" if _actions_near_tile else "Actions: Bottom Bar")
 	)
 	pop.id_pressed.connect(func(id: int):
 		match id:
@@ -2167,6 +2392,14 @@ func _setup_header_ui() -> void:
 				_on_open_setup_modal()
 			5:
 				_open_leaderboard_modal()
+			7:
+				_toggle_fullscreen()
+			9:
+				_toggle_edge_scroll()
+			10:
+				_toggle_actions_near_tile()
+			8:
+				_quit_to_desktop()
 	)
 	top_hbox.add_child(_menu_btn)
 
@@ -2703,6 +2936,211 @@ func _save_tutorial_pref(completed: bool) -> void:
 	cfg.set_value("ui", "tutorial_enabled", not completed)
 	cfg.save("user://settings.cfg")
 
+func _is_desktop_platform() -> bool:
+	return OS.get_name() in ["Windows", "macOS", "Linux", "FreeBSD", "NetBSD", "OpenBSD", "BSD"]
+
+func _load_and_apply_display_pref() -> void:
+	if not _is_desktop_platform():
+		_edge_scroll_enabled = false
+		_actions_near_tile = false
+		camera.edge_scroll_enabled = false
+		return
+	var cfg := ConfigFile.new()
+	if cfg.load("user://settings.cfg") == OK:
+		_fullscreen_enabled = bool(cfg.get_value("display", "fullscreen", true))
+		_edge_scroll_enabled = bool(cfg.get_value("display", "edge_scroll", true))
+		_actions_near_tile = bool(cfg.get_value("display", "actions_near_tile", true))
+	else:
+		_fullscreen_enabled = true
+		_edge_scroll_enabled = true
+		_actions_near_tile = true
+	camera.edge_scroll_enabled = _edge_scroll_enabled
+	_apply_display_mode(_fullscreen_enabled, false)
+
+func _toggle_edge_scroll() -> void:
+	_edge_scroll_enabled = not _edge_scroll_enabled
+	camera.edge_scroll_enabled = _edge_scroll_enabled
+	var cfg := ConfigFile.new()
+	cfg.load("user://settings.cfg")
+	cfg.set_value("display", "edge_scroll", _edge_scroll_enabled)
+	cfg.save("user://settings.cfg")
+
+func _toggle_actions_near_tile() -> void:
+	_actions_near_tile = not _actions_near_tile
+	var cfg := ConfigFile.new()
+	cfg.load("user://settings.cfg")
+	cfg.set_value("display", "actions_near_tile", _actions_near_tile)
+	cfg.save("user://settings.cfg")
+	if state != null:
+		_refresh_selection_and_hud("", false)
+
+func _setup_floating_actions_ui() -> void:
+	_floating_actions_panel = PanelContainer.new()
+	_floating_actions_panel.name = "FloatingActionsPanel"
+	_floating_actions_panel.visible = false
+	_floating_actions_panel.z_index = 40
+	var pstyle := StyleBoxFlat.new()
+	pstyle.bg_color = Color(0.05, 0.08, 0.14, 0.96)
+	pstyle.border_color = Color(0.86, 0.72, 0.32, 0.92)
+	pstyle.set_border_width_all(2)
+	pstyle.set_corner_radius_all(10)
+	pstyle.shadow_color = Color(0.0, 0.0, 0.0, 0.50)
+	pstyle.shadow_size = 10
+	pstyle.content_margin_left = 10
+	pstyle.content_margin_right = 10
+	pstyle.content_margin_top = 8
+	pstyle.content_margin_bottom = 8
+	_floating_actions_panel.add_theme_stylebox_override("panel", pstyle)
+
+	var vbox := VBoxContainer.new()
+	vbox.add_theme_constant_override("separation", 6)
+	_floating_actions_panel.add_child(vbox)
+
+	_floating_actions_title = Label.new()
+	_floating_actions_title.text = "Actions (1-9)"
+	_floating_actions_title.add_theme_font_size_override("font_size", 11)
+	_floating_actions_title.add_theme_color_override("font_color", Color(0.96, 0.84, 0.42))
+	vbox.add_child(_floating_actions_title)
+
+	_floating_actions_grid = GridContainer.new()
+	_floating_actions_grid.columns = 2
+	_floating_actions_grid.add_theme_constant_override("h_separation", 6)
+	_floating_actions_grid.add_theme_constant_override("v_separation", 6)
+	vbox.add_child(_floating_actions_grid)
+
+	$HUD.add_child(_floating_actions_panel)
+	get_viewport().size_changed.connect(_reposition_floating_actions)
+
+func _get_visible_action_buttons() -> Array[Button]:
+	var result: Array[Button] = []
+	if _action_strip != null:
+		for ch: Node in _action_strip.get_children():
+			if ch is Button and (ch as Button).visible:
+				result.append(ch as Button)
+	if upgrade_box != null:
+		for ch: Node in upgrade_box.get_children():
+			if ch is Button and (ch as Button).visible:
+				result.append(ch as Button)
+	if train_box != null:
+		for ch: Node in train_box.get_children():
+			if ch is Button and (ch as Button).visible:
+				result.append(ch as Button)
+	return result
+
+func _trigger_action_hotkey(idx: int) -> bool:
+	var btns := _get_visible_action_buttons()
+	if idx < 0 or idx >= btns.size():
+		return false
+	var target := btns[idx]
+	if target.disabled:
+		return false
+	target.pressed.emit()
+	return true
+
+func _refresh_floating_actions(show_floating: bool) -> void:
+	if _floating_actions_panel == null or _floating_actions_grid == null:
+		return
+	if not show_floating or _is_any_modal_open():
+		_floating_actions_panel.visible = false
+		return
+	for ch: Node in _floating_actions_grid.get_children():
+		ch.queue_free()
+	var btns := _get_visible_action_buttons()
+	if btns.is_empty():
+		_floating_actions_panel.visible = false
+		return
+	_floating_actions_grid.columns = 1 if btns.size() <= 3 else 2
+	var header := "Actions"
+	if state != null and state.in_bounds(selected_pos):
+		var u := state.get_unit_at(selected_pos)
+		var t := state.get_tile(selected_pos)
+		if u != null:
+			header = "%s · Actions" % u.get_display_name()
+		elif t != null and t.is_city:
+			header = "%s · Train / Build" % t.city_name
+		elif t != null:
+			header = "Tile Actions"
+	_floating_actions_title.text = header + "  [1-%d]" % mini(btns.size(), 9)
+	for i: int in range(btns.size()):
+		var orig := btns[i]
+		var clone := Button.new()
+		var prefix := "[%d] " % (i + 1) if i < 9 else ""
+		clone.text = prefix + orig.text
+		clone.disabled = orig.disabled
+		clone.tooltip_text = orig.tooltip_text
+		clone.custom_minimum_size = Vector2(138, 34)
+		clone.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+		clone.add_theme_font_size_override("font_size", 12)
+		var norm := orig.get_theme_stylebox("normal")
+		var hov := orig.get_theme_stylebox("hover")
+		if norm != null:
+			clone.add_theme_stylebox_override("normal", norm)
+		if hov != null:
+			clone.add_theme_stylebox_override("hover", hov)
+		clone.pressed.connect(func():
+			if is_instance_valid(orig) and not orig.disabled:
+				orig.pressed.emit()
+		)
+		_floating_actions_grid.add_child(clone)
+	_floating_actions_panel.visible = true
+	_floating_actions_panel.reset_size()
+	call_deferred("_reposition_floating_actions")
+
+func _reposition_floating_actions() -> void:
+	if _floating_actions_panel == null or not _floating_actions_panel.visible:
+		return
+	if state == null or not state.in_bounds(selected_pos) or _is_any_modal_open():
+		_floating_actions_panel.visible = false
+		return
+	var vp := get_viewport()
+	if vp == null:
+		return
+	var vp_size := vp.get_visible_rect().size
+	var tile_world := board_view.tile_to_world(selected_pos)
+	var tile_screen := vp.get_canvas_transform() * tile_world
+	var psize := _floating_actions_panel.get_combined_minimum_size()
+	var margin := 14.0
+	var top_limit := (top_bar.size.y if top_bar != null and top_bar.size.y > 0.0 else 56.0) + 10.0
+	var bot_limit := vp_size.y - (bottom_bar.size.y if bottom_bar != null and bottom_bar.size.y > 0.0 else 68.0) - 10.0
+	var px := tile_screen.x + 56.0
+	if px + psize.x > vp_size.x - margin:
+		px = tile_screen.x - psize.x - 56.0
+	px = clampf(px, margin, maxf(margin, vp_size.x - psize.x - margin))
+	var py := clampf(tile_screen.y - psize.y * 0.5, top_limit, maxf(top_limit, bot_limit - psize.y))
+	_floating_actions_panel.position = Vector2(px, py)
+
+func _apply_display_mode(fullscreen: bool, persist: bool = true) -> void:
+	_fullscreen_enabled = fullscreen
+	if persist:
+		var cfg := ConfigFile.new()
+		cfg.load("user://settings.cfg")
+		cfg.set_value("display", "fullscreen", fullscreen)
+		cfg.save("user://settings.cfg")
+	if _title_overlay != null:
+		_title_overlay.set_fullscreen_label(_fullscreen_enabled)
+	if not _is_desktop_platform() or DisplayServer.get_name() == "headless":
+		return
+	if fullscreen:
+		if DisplayServer.window_get_mode() != DisplayServer.WINDOW_MODE_FULLSCREEN:
+			DisplayServer.window_set_mode(DisplayServer.WINDOW_MODE_FULLSCREEN)
+	else:
+		if DisplayServer.window_get_mode() != DisplayServer.WINDOW_MODE_WINDOWED:
+			DisplayServer.window_set_mode(DisplayServer.WINDOW_MODE_WINDOWED)
+		var screen_idx := DisplayServer.window_get_current_screen()
+		var usable := DisplayServer.screen_get_usable_rect(screen_idx)
+		var target_w := mini(1280, maxi(960, usable.size.x - 80))
+		var target_h := mini(800, maxi(640, usable.size.y - 80))
+		DisplayServer.window_set_size(Vector2i(target_w, target_h))
+		var centered := usable.position + (usable.size - Vector2i(target_w, target_h)) / 2
+		DisplayServer.window_set_position(centered)
+
+func _toggle_fullscreen() -> void:
+	_apply_display_mode(not _fullscreen_enabled, true)
+
+func _quit_to_desktop() -> void:
+	_autosave_if_solo(true)
+	get_tree().quit()
+
 func _setup_tutorial_banner_controls() -> void:
 	tutorial_banner.offset_left = -360.0
 	tutorial_banner.offset_right = 360.0
@@ -3106,6 +3544,12 @@ func _on_online_match_polled(info: Dictionary) -> void:
 	_refresh_selection_and_hud(msg)
 
 func _process(delta: float) -> void:
+	var modal_open := _is_any_modal_open()
+	if camera != null:
+		camera.input_blocked = modal_open or _is_text_input_focused()
+		camera.arrow_pan_blocked = not modal_open and _has_ready_selected_unit()
+	if _floating_actions_panel != null and _floating_actions_panel.visible and modal_open:
+		_floating_actions_panel.visible = false
 	if _online_match_id != "" and _online_turn_active and state != null and state.winner_id == -1:
 		_online_turn_remaining = maxf(0.0, _online_turn_remaining - delta)
 		_update_turn_alert_banner()

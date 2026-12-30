@@ -8,6 +8,14 @@ signal online_pressed
 signal guide_pressed
 signal tutorial_pressed
 signal leaderboard_pressed
+signal toggle_fullscreen_pressed
+signal quit_pressed
+
+var _display_btn: Button = null
+
+func set_fullscreen_label(is_fullscreen: bool) -> void:
+	if _display_btn != null:
+		_display_btn.text = "Display: Fullscreen (F11)" if is_fullscreen else "Display: Windowed (F11)"
 
 func _make_btn_style(bg: Color, border: Color, border_w: int = 1, radius: int = 9) -> StyleBoxFlat:
 	var s := StyleBoxFlat.new()
@@ -18,7 +26,8 @@ func _make_btn_style(bg: Color, border: Color, border_w: int = 1, radius: int = 
 	s.set_content_margin_all(10)
 	return s
 
-func setup(has_saved: bool, state: GameState, challenge_label: String = "", profile = null) -> void:
+func setup(has_saved: bool, state: GameState, challenge_label: String = "", profile = null, is_desktop: bool = false, is_fullscreen: bool = true) -> void:
+	_display_btn = null
 	for ch: Node in get_children():
 		ch.queue_free()
 
@@ -217,6 +226,31 @@ func setup(has_saved: bool, state: GameState, challenge_label: String = "", prof
 			sig.emit()
 		)
 		util_row.add_child(ub)
+
+	if is_desktop:
+		var desk_row := HBoxContainer.new()
+		desk_row.add_theme_constant_override("separation", 8)
+		vbox.add_child(desk_row)
+
+		_display_btn = Button.new()
+		set_fullscreen_label(is_fullscreen)
+		_display_btn.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+		_display_btn.custom_minimum_size = Vector2(0, 36)
+		_display_btn.add_theme_font_size_override("font_size", 12)
+		_display_btn.add_theme_stylebox_override("normal", btn_slate)
+		_display_btn.add_theme_stylebox_override("hover", btn_slate_hov)
+		_display_btn.pressed.connect(func(): toggle_fullscreen_pressed.emit())
+		desk_row.add_child(_display_btn)
+
+		var quit_btn := Button.new()
+		quit_btn.text = "Quit to Desktop"
+		quit_btn.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+		quit_btn.custom_minimum_size = Vector2(0, 36)
+		quit_btn.add_theme_font_size_override("font_size", 12)
+		quit_btn.add_theme_stylebox_override("normal", _make_btn_style(Color(0.20, 0.11, 0.13, 1.0), Color(0.58, 0.28, 0.32, 1.0), 1))
+		quit_btn.add_theme_stylebox_override("hover", _make_btn_style(Color(0.30, 0.14, 0.17, 1.0), Color(0.84, 0.38, 0.42, 1.0), 1))
+		quit_btn.pressed.connect(func(): quit_pressed.emit())
+		desk_row.add_child(quit_btn)
 
 	var foot_lbl := Label.new()
 	foot_lbl.text = "Expand Cities  ·  Master Tech  ·  Conquer or Outscore"
