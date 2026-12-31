@@ -49,6 +49,7 @@ var _overlay: BoardOverlay
 var _font: Font = ThemeDB.fallback_font
 var _atlas: IsoArtAtlas
 var _float_texts: Array[Dictionary] = []
+var _burst_particles: Array[Dictionary] = []
 var _unit_offsets: Dictionary = {} # unit.id -> Vector2
 var _unit_flashes: Dictionary = {} # unit.id -> float
 var _custom_base_imgs: Dictionary = {} # key -> Image
@@ -184,6 +185,19 @@ func _process(delta: float) -> void:
 			i -= 1
 		overlay_dirty = true
 
+	if not _burst_particles.is_empty():
+		var pi := _burst_particles.size() - 1
+		while pi >= 0:
+			var p: Dictionary = _burst_particles[pi]
+			p["age"] += delta
+			if p["age"] >= p["duration"]:
+				_burst_particles.remove_at(pi)
+			else:
+				p["pos"] = p["pos"] + p["vel"] * delta
+				p["vel"] = p["vel"] * maxf(0.0, 1.0 - delta * 4.5) + Vector2(0.0, 60.0 * delta)
+			pi -= 1
+		overlay_dirty = true
+
 	if not _unit_offsets.is_empty():
 		for uid: int in _unit_offsets.keys():
 			var off: Vector2 = _unit_offsets[uid]
@@ -227,6 +241,23 @@ func add_floating_text(tile_pos: Vector2i, text: String, color: Color = Color.WH
 	})
 	_queue_overlay_redraw()
 
+func spawn_burst(tile_pos: Vector2i, color: Color, count: int = 10, spread: float = 64.0) -> void:
+	if DisplayServer.get_name() == "headless":
+		return
+	var origin := tile_to_world(tile_pos) + Vector2(0.0, -10.0)
+	for _i: int in range(count):
+		var ang := randf() * TAU
+		var spd := randf_range(spread * 0.45, spread * 1.15)
+		_burst_particles.append({
+			"pos": origin + Vector2(randf_range(-6.0, 6.0), randf_range(-4.0, 4.0)),
+			"vel": Vector2(cos(ang), sin(ang) * 0.72) * spd + Vector2(0.0, -24.0),
+			"color": color,
+			"size": randf_range(2.2, 4.2),
+			"age": 0.0,
+			"duration": randf_range(0.32, 0.56),
+		})
+	_queue_overlay_redraw()
+
 func set_state(p_state: GameState) -> void:
 	state = p_state
 	_rebuild_draw_caches()
@@ -239,8 +270,7 @@ func _input(event: InputEvent) -> void:
 		var m_tile := screen_to_tile(get_local_mouse_position())
 		if m_tile != hovered_pos:
 			hovered_pos = m_tile
-			if not attack_targets.is_empty():
-				_queue_overlay_redraw()
+			_queue_overlay_redraw()
 
 func set_pinned_preview(p_pos: Vector2i) -> void:
 	if pinned_preview_pos != p_pos:
@@ -884,6 +914,36 @@ func _draw_overlay(ov: CanvasItem) -> void:
 		ov.draw_polyline(tt_pts, Color(0.25, 1.0, 0.45, 1.0), 3.5, true)
 		ov.draw_string(_font, tc + Vector2(-24.0, -34.0), "TAP HERE", HORIZONTAL_ALIGNMENT_LEFT, -1, 12, Color(0.40, 1.0, 0.55))
 
+	# Auto-Explore badges on friendly units
+	for au: UnitModel in state.units.values():
+		if au.owner_id == view_pid and au.auto_explore:
+			var atc := _tile_overlay_pos(au.pos)
+			var abg := Rect2(atc + Vector2(-17.0, -34.0), Vector2(34.0, 13.0))
+			ov.draw_rect(abg, Color(0.05, 0.14, 0.22, 0.92), true)
+			ov.draw_rect(abg, Color(0.28, 0.92, 1.0, 0.95), false, 1.1)
+			ov.draw_string(_font, abg.position + Vector2(3.5, 10.0), "AUTO", HORIZONTAL_ALIGNMENT_LEFT, -1, 9, Color(0.45, 0.96, 1.0))
+
+	# Natural Wonders landmarks (visible in both Modern & Classic)
+	for wt: TileModel in state.tiles.values():
+		if wt.wonder == GameTypes.WonderType.NONE or not GameEngine.is_tile_explored(state, view_pid, wt.pos):
+			continue
+		var winfo: Dictionary = GameTypes.WONDER_INFO.get(wt.wonder, {})
+		var wcol: Color = winfo.get("color", Color(1.0, 0.85, 0.30))
+		var wtc := _tile_overlay_pos(wt.pos)
+		var w_pts := _diamond_pts(wtc, 0.78)
+		ov.draw_colored_polygon(w_pts, Color(wcol.r, wcol.g, wcol.b, 0.22))
+		w_pts.append(w_pts[0])
+		ov.draw_polyline(w_pts, wcol, 2.4, true)
+		if visual_style == VisualStyle.MODERN and wt.wonder == GameTypes.WonderType.ANCIENT_LIGHTHOUSE:
+			var lh_tex := BoardStyleModern.get_diorama_texture("wonder_lighthouse")
+			if lh_tex != null:
+				BoardStyleModern._draw_diorama_sprite(ov, lh_tex, wtc + Vector2(0.0, 22.0), 74.0)
+				continue
+		var badge_pos := wtc + Vector2(0.0, -14.0)
+		ov.draw_circle(badge_pos, 9.0, Color(0.05, 0.08, 0.14, 0.92))
+		ov.draw_arc(badge_pos, 9.0, 0.0, TAU, 20, wcol, 2.0, true)
+		ov.draw_string(_font, badge_pos + Vector2(-4.5, 4.5), "★", HORIZONTAL_ALIGNMENT_LEFT, -1, 12, wcol)
+
 	# Keyboard tactical target reticle (arrow keys + Space)
 	if state.in_bounds(kbd_target_pos) and (kbd_target_pos in valid_moves or kbd_target_pos in attack_targets):
 		var ktc := _tile_overlay_pos(kbd_target_pos)
@@ -897,6 +957,47 @@ func _draw_overlay(ov: CanvasItem) -> void:
 		var k_inner := _diamond_pts(ktc, 0.72)
 		k_inner.append(k_inner[0])
 		ov.draw_polyline(k_inner, Color(1.0, 1.0, 1.0, 0.9), 1.8, true)
+		if state.in_bounds(selected_pos):
+			_draw_tactical_arrow(ov, _tile_overlay_pos(selected_pos), ktc, is_atk)
+
+	# Desktop hover highlight, movement path preview & mini-tooltip
+	var is_desktop_hover := not (OS.get_name() in ["iOS", "Android"]) and DisplayServer.get_name() != "headless"
+	if is_desktop_hover and state.in_bounds(hovered_pos) and GameEngine.is_tile_explored(state, view_pid, hovered_pos):
+		var htc := _tile_overlay_pos(hovered_pos)
+		if hovered_pos != selected_pos:
+			var h_pts := _diamond_pts(htc, 0.93)
+			h_pts.append(h_pts[0])
+			ov.draw_polyline(h_pts, Color(0.85, 0.95, 1.0, 0.58), 2.0, true)
+		if state.in_bounds(selected_pos) and (_valid_moves_set.has(hovered_pos) or _attack_targets_set.has(hovered_pos)):
+			_draw_tactical_arrow(ov, _tile_overlay_pos(selected_pos), htc, _attack_targets_set.has(hovered_pos))
+		if not _attack_targets_set.has(hovered_pos):
+			var ht: TileModel = state.get_tile(hovered_pos)
+			if ht != null:
+				var parts: Array[String] = []
+				if ht.is_city:
+					var owner_lbl := state.players[ht.owner_id].name if (ht.owner_id >= 0 and ht.owner_id < state.players.size()) else "Village"
+					parts.append("%s Lv.%d (%s)" % [ht.city_name, ht.city_level, owner_lbl])
+				else:
+					parts.append(str(GameTypes.TERRAIN_NAMES.get(ht.terrain, "Land")))
+				if ht.wonder != GameTypes.WonderType.NONE:
+					var wi: Dictionary = GameTypes.WONDER_INFO.get(ht.wonder, {})
+					parts.append("★ %s (%s)" % [str(wi.get("name", "Wonder")), str(wi.get("short", "+2★/t"))])
+				elif ht.has_ruins:
+					parts.append("Ruins")
+				elif ht.building != GameTypes.BuildingType.NONE:
+					parts.append(str(GameTypes.BUILDING_NAMES.get(ht.building, "")))
+				elif ht.resource != GameTypes.ResourceType.NONE:
+					parts.append(str(GameTypes.RESOURCE_NAMES.get(ht.resource, "")))
+				var def_l := GameEngine.get_tile_defense_label(state, hovered_pos, view_pid)
+				if def_l != "":
+					parts.append("Def " + def_l)
+				var tip_str := " · ".join(parts)
+				if tip_str != "":
+					var tw := _font.get_string_size(tip_str, HORIZONTAL_ALIGNMENT_LEFT, -1, 10).x + 12.0
+					var t_bg := Rect2(htc + Vector2(-tw * 0.5, -42.0), Vector2(tw, 17.0))
+					ov.draw_rect(t_bg, Color(0.05, 0.08, 0.14, 0.90), true)
+					ov.draw_rect(t_bg, Color(0.42, 0.62, 0.88, 0.78), false, 1.0)
+					ov.draw_string(_font, t_bg.position + Vector2(6.0, 12.5), tip_str, HORIZONTAL_ALIGNMENT_LEFT, -1, 10, Color(0.90, 0.95, 1.0))
 
 	# Selected tile highlight + owning city glow
 	if state.in_bounds(selected_pos) and GameEngine.is_tile_explored(state, view_pid, selected_pos):
@@ -1008,6 +1109,14 @@ func _draw_overlay(ov: CanvasItem) -> void:
 		if line2 != "":
 			ov.draw_string(_font, p_bg.position + Vector2(6.0, 24.5), line2, HORIZONTAL_ALIGNMENT_LEFT, -1, 9, Color(0.82, 0.90, 0.98))
 
+	# Burst particles (combat / capture / level-up juice)
+	for bp: Dictionary in _burst_particles:
+		var pt: float = bp["age"] / bp["duration"]
+		var bc: Color = bp["color"]
+		bc.a = (1.0 - pt) * 0.95
+		var sz: float = float(bp["size"]) * (1.0 - pt * 0.45)
+		ov.draw_circle(bp["pos"], sz, bc)
+
 	# Floating damage / action numbers
 	for ft: Dictionary in _float_texts:
 		var t: float = ft["age"] / ft["duration"]
@@ -1016,6 +1125,56 @@ func _draw_overlay(ov: CanvasItem) -> void:
 		col.a = 1.0 - t
 		ov.draw_string(_font, draw_pos + Vector2(1, 1), ft["text"], HORIZONTAL_ALIGNMENT_LEFT, -1, 15, Color(0, 0, 0, col.a))
 		ov.draw_string(_font, draw_pos, ft["text"], HORIZONTAL_ALIGNMENT_LEFT, -1, 15, col)
+
+func _draw_tactical_arrow(ov: CanvasItem, from_pos: Vector2, to_pos: Vector2, is_attack: bool) -> void:
+	var start_p := from_pos + Vector2(0.0, -6.0)
+	var end_p := to_pos + Vector2(0.0, -6.0)
+	var span := end_p - start_p
+	var dist := span.length()
+	if dist < 8.0:
+		return
+	# Gentle upward quadratic Bezier arc for isometric depth
+	var lift := clampf(dist * 0.22, 14.0, 44.0)
+	var ctrl := (start_p + end_p) * 0.5 + Vector2(0.0, -lift)
+	var steps := clampi(int(dist / 10.0), 10, 24)
+	var pts := PackedVector2Array()
+	for i: int in range(steps + 1):
+		var t := float(i) / float(steps)
+		var inv := 1.0 - t
+		pts.append(inv * inv * start_p + 2.0 * inv * t * ctrl + t * t * end_p)
+
+	var main_col := Color(1.0, 0.36, 0.28, 0.95) if is_attack else Color(0.32, 0.95, 0.72, 0.95)
+	var glow_col := Color(1.0, 0.76, 0.28, 0.45) if is_attack else Color(0.36, 1.0, 0.88, 0.40)
+	var shadow_col := Color(0.02, 0.04, 0.08, 0.65)
+
+	# Grounded shadow + outer soft glow + crisp inner arc
+	var shadow_pts := PackedVector2Array()
+	for p: Vector2 in pts:
+		shadow_pts.append(p + Vector2(0.0, 3.0))
+	ov.draw_polyline(shadow_pts, shadow_col, 6.0, true)
+	ov.draw_polyline(pts, glow_col, 7.0, true)
+	ov.draw_polyline(pts, main_col, 3.0, true)
+
+	# Subtle bright chevron dots along the arc
+	var dot_count := clampi(int(dist / 28.0), 2, 6)
+	for d: int in range(1, dot_count):
+		var dt := float(d) / float(dot_count)
+		var inv := 1.0 - dt
+		var dp := inv * inv * start_p + 2.0 * inv * dt * ctrl + dt * dt * end_p
+		ov.draw_circle(dp, 2.6, Color(1.0, 1.0, 1.0, 0.85))
+
+	# Clean directional arrowhead + destination target ring
+	var prev_p := pts[pts.size() - 2]
+	var dir := (end_p - prev_p).normalized()
+	var perp := Vector2(-dir.y, dir.x)
+	var tip := end_p + dir * 2.0
+	var base := tip - dir * 13.0
+	var head := PackedVector2Array([tip, base + perp * 7.0, base - perp * 7.0])
+	var head_shadow := PackedVector2Array([tip + Vector2(0.0, 2.5), base + perp * 7.0 + Vector2(0.0, 2.5), base - perp * 7.0 + Vector2(0.0, 2.5)])
+	ov.draw_colored_polygon(head_shadow, shadow_col)
+	ov.draw_colored_polygon(head, main_col)
+	ov.draw_arc(end_p, 8.5, 0.0, TAU, 20, main_col, 2.0, true)
+	ov.draw_circle(start_p, 4.0, main_col)
 
 func _get_building_sprite_key(b_type: int) -> String:
 	match b_type:

@@ -23,6 +23,7 @@ var parks: int = 0
 var temple_level: int = 0
 var temple_turns: int = 0
 var monument_id: int = -1
+var wonder: int = GameTypes.WonderType.NONE
 
 func _init(p_pos: Vector2i, p_terrain: int = GameTypes.Terrain.GRASS) -> void:
 	pos = p_pos

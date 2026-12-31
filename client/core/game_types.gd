@@ -8,6 +8,13 @@ enum Terrain {
 	WATER,
 }
 
+const TERRAIN_NAMES := {
+	Terrain.GRASS: "Plains",
+	Terrain.FOREST: "Forest",
+	Terrain.MOUNTAIN: "Mountain",
+	Terrain.WATER: "Water",
+}
+
 enum GameMode {
 	MIGHT,
 	DOMINATION,
@@ -61,6 +68,16 @@ enum ResourceType {
 	WHALE,
 }
 
+const RESOURCE_NAMES := {
+	ResourceType.NONE: "",
+	ResourceType.FRUIT: "Fruit",
+	ResourceType.ANIMAL: "Game",
+	ResourceType.ORE: "Ore",
+	ResourceType.FISH: "Fish",
+	ResourceType.CROPS: "Crops",
+	ResourceType.WHALE: "Whale",
+}
+
 enum BuildingType {
 	NONE,
 	LUMBER_HUT,
@@ -74,6 +91,49 @@ enum BuildingType {
 	TEMPLE,
 	BRIDGE,
 	MONUMENT,
+}
+
+enum WonderType {
+	NONE,
+	ANCIENT_LIGHTHOUSE,
+	OBSIDIAN_VOLCANO,
+	SACRED_OASIS,
+}
+
+const WONDER_INFO := {
+	WonderType.ANCIENT_LIGHTHOUSE: {
+		"name": "Ancient Lighthouse",
+		"short": "+2★/t · +3 Vision",
+		"color": Color(0.32, 0.92, 1.0),
+		"income": 2,
+	},
+	WonderType.OBSIDIAN_VOLCANO: {
+		"name": "Obsidian Volcano",
+		"short": "+2★/t · +1 Adj Atk",
+		"color": Color(1.0, 0.42, 0.24),
+		"income": 2,
+	},
+	WonderType.SACRED_OASIS: {
+		"name": "Sacred Oasis",
+		"short": "+2★/t · +2 Adj Heal",
+		"color": Color(0.36, 0.96, 0.56),
+		"income": 2,
+	},
+}
+
+const BUILDING_NAMES := {
+	BuildingType.NONE: "",
+	BuildingType.LUMBER_HUT: "Lumber Hut",
+	BuildingType.FARM: "Farm",
+	BuildingType.MINE: "Mine",
+	BuildingType.PORT: "Port",
+	BuildingType.SAWMILL: "Sawmill",
+	BuildingType.WINDMILL: "Windmill",
+	BuildingType.FORGE: "Forge",
+	BuildingType.MARKET: "Market",
+	BuildingType.TEMPLE: "Temple",
+	BuildingType.BRIDGE: "Bridge",
+	BuildingType.MONUMENT: "Monument",
 }
 
 enum MonumentId {
@@ -325,22 +385,22 @@ const TRIBE_INFO := {
 	TribeId.NORD: {
 		"name": "Nord", "color": Color(0.28, 0.72, 0.45),
 		"tech": TechId.HUNTING, "res": ResourceType.ANIMAL, "capital": "Frostholm",
-		"perk": "+1★ on Deer hunt & +1 extra HP on Recover",
+		"perk": "+1★ Deer, +1 HP Recover & +15% Forest Def",
 	},
 	TribeId.DUNE: {
 		"name": "Dune", "color": Color(0.92, 0.70, 0.22),
 		"tech": TechId.RIDING, "res": ResourceType.CROPS, "capital": "Solis",
-		"perk": "Riders & Knights +1 Atk on Grass & 2★ Roads",
+		"perk": "Riders/Knights +1 Grass Atk, 2★ Roads & +2★ Ruins",
 	},
 	TribeId.KRAG: {
 		"name": "Krag", "color": Color(0.68, 0.45, 0.88),
 		"tech": TechId.CLIMBING, "res": ResourceType.ORE, "capital": "Ironpeak",
-		"perk": "Starts 6★, 4★ Mines & +1 Mountain Atk",
+		"perk": "Starts 6★, 4★ Mines, +1 Mtn Atk & +1★ Forges",
 	},
 	TribeId.TIDE: {
 		"name": "Tide", "color": Color(0.18, 0.80, 0.82),
 		"tech": TechId.FISHING, "res": ResourceType.FISH, "capital": "Coralis",
-		"perk": "Ships +1 Move & 5★ Ports",
+		"perk": "Ships +1 Move, 5★ Ports & +2 Water Recover",
 	},
 }
 

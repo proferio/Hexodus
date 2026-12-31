@@ -433,6 +433,8 @@ static func create_new_game(
 		rtile.resource = GameTypes.ResourceType.NONE
 		ruins_placed += 1
 
+	_place_natural_wonders(state, rng, caps)
+
 	for player in state.players:
 		update_vision_for_player(state, player.id)
 
@@ -515,6 +517,76 @@ static func create_tutorial_game() -> GameState:
 
 	record_turn_snapshot(state)
 	return state
+
+static func _place_natural_wonders(state: GameState, rng: RandomNumberGenerator, caps: Array[Vector2i]) -> void:
+	var max_dim := maxi(state.width, state.height)
+	var target_count := 1 if max_dim <= 16 else (2 if max_dim <= 22 else 3)
+	var wonder_pool: Array[int] = [
+		GameTypes.WonderType.ANCIENT_LIGHTHOUSE,
+		GameTypes.WonderType.OBSIDIAN_VOLCANO,
+		GameTypes.WonderType.SACRED_OASIS,
+	]
+	for i: int in range(wonder_pool.size() - 1, 0, -1):
+		var j := rng.randi_range(0, i)
+		var tmp := wonder_pool[i]
+		wonder_pool[i] = wonder_pool[j]
+		wonder_pool[j] = tmp
+	var placed_wonders: Array[Vector2i] = []
+	for w_idx: int in range(mini(target_count, wonder_pool.size())):
+		var w_type: int = wonder_pool[w_idx]
+		var candidates: Array[Vector2i] = []
+		var fallback: Array[Vector2i] = []
+		for y: int in range(1, state.height - 1):
+			for x: int in range(1, state.width - 1):
+				var p := Vector2i(x, y)
+				var t: TileModel = state.get_tile(p)
+				if t == null or t.is_city or t.has_ruins or t.wonder != GameTypes.WonderType.NONE or t.terrain == GameTypes.Terrain.WATER:
+					continue
+				var too_close := false
+				for cp: Vector2i in caps:
+					if maxi(absi(cp.x - x), absi(cp.y - y)) < 4:
+						too_close = true
+						break
+				if too_close:
+					continue
+				for wp: Vector2i in placed_wonders:
+					if maxi(absi(wp.x - x), absi(wp.y - y)) < 4:
+						too_close = true
+						break
+				if too_close:
+					continue
+				var preferred := false
+				if w_type == GameTypes.WonderType.ANCIENT_LIGHTHOUSE:
+					preferred = t.terrain == GameTypes.Terrain.GRASS and _count_land_neighbors(state, p) < 8
+				elif w_type == GameTypes.WonderType.OBSIDIAN_VOLCANO:
+					preferred = t.terrain == GameTypes.Terrain.MOUNTAIN
+				elif w_type == GameTypes.WonderType.SACRED_OASIS:
+					preferred = t.terrain == GameTypes.Terrain.GRASS
+				if preferred:
+					candidates.append(p)
+				else:
+					fallback.append(p)
+		var pool := candidates if not candidates.is_empty() else fallback
+		if pool.is_empty():
+			continue
+		var chosen: Vector2i = pool[rng.randi_range(0, pool.size() - 1)]
+		var wt: TileModel = state.get_tile(chosen)
+		wt.wonder = w_type
+		wt.resource = GameTypes.ResourceType.NONE
+		placed_wonders.append(chosen)
+
+static func is_near_controlled_wonder(state: GameState, player_id: int, pos: Vector2i, wonder_type: int) -> bool:
+	for dy: int in range(-1, 2):
+		for dx: int in range(-1, 2):
+			var p := pos + Vector2i(dx, dy)
+			if not state.in_bounds(p):
+				continue
+			var t: TileModel = state.get_tile(p)
+			if t != null and t.wonder == wonder_type and t.territory_city_pos != Vector2i(-1, -1):
+				var oc: TileModel = state.get_tile(t.territory_city_pos)
+				if oc != null and oc.owner_id == player_id:
+					return true
+	return false
 
 static func _count_land_neighbors(state: GameState, pos: Vector2i) -> int:
 	var count := 0
@@ -951,6 +1023,8 @@ static func get_effective_stats(state: GameState, unit: UnitModel) -> Dictionary
 		atk += 1
 	elif owner.tribe_id == GameTypes.TribeId.KRAG and tile != null and tile.terrain == GameTypes.Terrain.MOUNTAIN:
 		atk += 1
+	if is_near_controlled_wonder(state, unit.owner_id, unit.pos, GameTypes.WonderType.OBSIDIAN_VOLCANO):
+		atk += 1
 
 	var rng_val := unit.attack_range
 	if rng_val > 1:
@@ -1176,27 +1250,32 @@ static func _claim_ruins(state: GameState, player_id: int, tile: TileModel) -> S
 	if has_fog_5x5:
 		options.append("explorer")
 
+	var dune_suffix := ""
+	if player.tribe_id == GameTypes.TribeId.DUNE:
+		player.stars += 2
+		dune_suffix = " (+2★ Dune)"
+
 	var choice: String = options[randi() % options.size()]
 	if choice == "tech":
 		var chosen_tech: int = avail_techs[randi() % avail_techs.size()]
 		player.unlocked_techs[chosen_tech] = true
 		var tech_name: String = GameTypes.TECH_INFO[chosen_tech]["name"]
-		return "Ruins explored! Discovered %s!" % tech_name
+		return "Ruins explored! Discovered %s!%s" % [tech_name, dune_suffix]
 	elif choice == "unit":
 		_spawn_unit(state, GameTypes.UnitType.SWORDSMAN, player_id, spawn_pos)
 		reveal_around(state, player_id, spawn_pos, 1)
 		if state.get_tile(spawn_pos).terrain == GameTypes.Terrain.WATER:
-			return "Ruins explored! A Naval Swordsman joined your fleet!"
-		return "Ruins explored! A Swordsman joined your tribe!"
+			return "Ruins explored! A Naval Swordsman joined your fleet!%s" % dune_suffix
+		return "Ruins explored! A Swordsman joined your tribe!%s" % dune_suffix
 	elif choice == "pop":
 		_add_population_to_city(state, target_city, 3)
-		return "Ruins explored! +3 Population to %s!" % target_city.city_name
+		return "Ruins explored! +3 Population to %s!%s" % [target_city.city_name, dune_suffix]
 	elif choice == "explorer":
 		reveal_around(state, player_id, tile.pos, 3)
-		return "Ruins explored! An Explorer mapped the region!"
+		return "Ruins explored! An Explorer mapped the region!%s" % dune_suffix
 
 	player.stars += 10
-	return "Ruins explored! Found +10 Stars!"
+	return "Ruins explored! Found +10 Stars!%s" % dune_suffix
 
 static func preview_attack(state: GameState, attacker: UnitModel, defender_pos: Vector2i) -> Dictionary:
 	if attacker == null:
@@ -1218,6 +1297,8 @@ static func preview_attack(state: GameState, attacker: UnitModel, defender_pos: 
 	var def_bonus: float = GameTypes.TERRAIN_DEFENSE_BONUS[def_tile.terrain]
 	if def_tile.terrain == GameTypes.Terrain.FOREST and not state.players[defender.owner_id].has_tech(GameTypes.TechId.ARCHERY):
 		def_bonus = 1.0
+	elif def_tile.terrain == GameTypes.Terrain.FOREST and state.players[defender.owner_id].tribe_id == GameTypes.TribeId.NORD:
+		def_bonus = 1.65
 	if def_tile.is_city and def_tile.owner_id == defender.owner_id:
 		def_bonus = 4.0 if def_tile.has_wall else 1.5
 
@@ -1225,7 +1306,7 @@ static func preview_attack(state: GameState, attacker: UnitModel, defender_pos: 
 	if def_tile.is_city and def_tile.owner_id == defender.owner_id:
 		def_label = "4x Wall" if def_tile.has_wall else "1.5x City"
 	elif def_tile.terrain == GameTypes.Terrain.FOREST and def_bonus > 1.0:
-		def_label = "1.5x Forest"
+		def_label = "1.65x Nord Forest" if def_bonus > 1.55 else "1.5x Forest"
 	elif def_tile.terrain == GameTypes.Terrain.MOUNTAIN:
 		def_label = "1.5x Mtn"
 
@@ -1548,6 +1629,10 @@ static func get_heal_amount(state: GameState, unit: UnitModel) -> int:
 	var heal_amt := 4 if in_friendly else 2
 	if state.players[unit.owner_id].tribe_id == GameTypes.TribeId.NORD:
 		heal_amt += 1
+	elif state.players[unit.owner_id].tribe_id == GameTypes.TribeId.TIDE and tile != null and tile.terrain == GameTypes.Terrain.WATER:
+		heal_amt += 2
+	if is_near_controlled_wonder(state, unit.owner_id, unit.pos, GameTypes.WonderType.SACRED_OASIS):
+		heal_amt += 2
 	return heal_amt
 
 static func heal_unit(state: GameState, unit: UnitModel) -> String:
@@ -1627,7 +1712,7 @@ static func get_city_unit_count(state: GameState, city_pos: Vector2i) -> int:
 static func get_ready_units(state: GameState, player_id: int) -> Array[UnitModel]:
 	var ready: Array[UnitModel] = []
 	for unit: UnitModel in state.units.values():
-		if unit.owner_id != player_id:
+		if unit.owner_id != player_id or unit.auto_explore:
 			continue
 		if not unit.has_moved or get_attackable_targets(state, unit).size() > 0:
 			ready.append(unit)
@@ -2602,6 +2687,10 @@ static func update_vision_for_player(state: GameState, player_id: int) -> void:
 	for tile: TileModel in state.tiles.values():
 		if tile.is_city and tile.owner_id == player_id:
 			reveal_around(state, player_id, tile.pos, tile.border_radius)
+		elif tile.wonder == GameTypes.WonderType.ANCIENT_LIGHTHOUSE and tile.territory_city_pos != Vector2i(-1, -1):
+			var oc: TileModel = state.get_tile(tile.territory_city_pos)
+			if oc != null and oc.owner_id == player_id:
+				reveal_around(state, player_id, tile.pos, 3)
 	for unit: UnitModel in state.units.values():
 		if unit.owner_id == player_id:
 			reveal_around(state, player_id, unit.pos, 1)

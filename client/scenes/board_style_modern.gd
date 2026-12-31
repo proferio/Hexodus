@@ -1,12 +1,38 @@
 class_name BoardStyleModern
 extends RefCounted
 
-const OUT := Color(0.08, 0.11, 0.17, 0.96)
+const OUT := Color(0.16, 0.12, 0.09, 0.90)
 const BAKE_W := 192
 const BAKE_H := 144
 const BAKE_C := Vector2(96.0, 70.0) # 2x of (48, 35) offset inside tile_rect
 
 static var _baked_tiles: Dictionary = {}
+static var _diorama_tex: Dictionary = {}
+static var _diorama_loaded: bool = false
+
+static func get_diorama_texture(key: String) -> Texture2D:
+	if not _diorama_loaded:
+		_diorama_loaded = true
+		var dir_path := "res://assets/diorama"
+		if DirAccess.dir_exists_absolute(dir_path):
+			var da := DirAccess.open(dir_path)
+			if da != null:
+				da.list_dir_begin()
+				var fname := da.get_next()
+				while fname != "":
+					if not da.current_is_dir() and fname.ends_with(".png"):
+						var k := fname.get_basename()
+						var res_p := dir_path + "/" + fname
+						if ResourceLoader.exists(res_p):
+							_diorama_tex[k] = load(res_p)
+						else:
+							var img := Image.load_from_file(ProjectSettings.globalize_path(res_p))
+							if img != null and not img.is_empty():
+								img.generate_mipmaps()
+								_diorama_tex[k] = ImageTexture.create_from_image(img)
+					fname = da.get_next()
+				da.list_dir_end()
+	return _diorama_tex.get(key, null)
 
 static func _diamond(c: Vector2, sx: float = 1.0, sy: float = 1.0) -> PackedVector2Array:
 	return PackedVector2Array([
@@ -132,87 +158,142 @@ static func _finalize_tile(img: Image) -> ImageTexture:
 	return ImageTexture.create_from_image(img)
 
 static func _bake_fog_tile(alt_idx: int) -> ImageTexture:
+	# Warm painted parchment-mist clouds (cozy tabletop feel instead of harsh dark grey)
 	var img := Image.create(BAKE_W, BAKE_H, false, Image.FORMAT_RGBA8)
-	var alt := 0.04 if alt_idx == 0 else 0.0
-	var top_col := Color(0.14 + alt, 0.18 + alt, 0.26 + alt)
+	var alt := 0.03 if alt_idx == 0 else 0.0
+	var top_col := Color(0.20 + alt, 0.24 + alt, 0.31 + alt)
 	var pts := _bake_diamond(BAKE_C, 1.0, 1.0)
 	_img_fill_poly(img, pts, top_col)
-	for i: int in range(4):
-		_img_draw_line(img, pts[i], pts[(i + 1) % 4], Color(0.22, 0.28, 0.38, 0.45), 2.0)
-	var cc := BAKE_C + (Vector2(-4.0, -2.0) if alt_idx == 0 else Vector2(4.0, 2.0))
-	var puff_col := Color(0.24, 0.30, 0.42, 0.65)
-	_img_fill_circle(img, cc + Vector2(-12.0, 2.0), 11.0, puff_col)
-	_img_fill_circle(img, cc + Vector2(4.0, -4.0), 14.0, puff_col)
-	_img_fill_circle(img, cc + Vector2(18.0, 3.0), 10.0, puff_col)
+	# Warm sunlit cloud bevels
+	_img_draw_line(img, pts[3], pts[0], Color(0.54, 0.60, 0.72, 0.28), 2.0)
+	_img_draw_line(img, pts[0], pts[1], Color(0.54, 0.60, 0.72, 0.22), 2.0)
+	_img_draw_line(img, pts[1], pts[2], Color(0.10, 0.12, 0.18, 0.40), 2.0)
+	_img_draw_line(img, pts[2], pts[3], Color(0.10, 0.12, 0.18, 0.40), 2.0)
+	var cc := BAKE_C + (Vector2(-5.0, -2.0) if alt_idx == 0 else Vector2(5.0, 2.0))
+	var shadow_col := Color(0.13, 0.16, 0.22, 0.48)
+	var puff_col := Color(0.32, 0.37, 0.47, 0.58)
+	var hi_col := Color(0.52, 0.56, 0.64, 0.32)
+	_img_fill_circle(img, cc + Vector2(-10.0, 6.0), 12.0, shadow_col)
+	_img_fill_circle(img, cc + Vector2(6.0, 4.0), 15.0, shadow_col)
+	_img_fill_circle(img, cc + Vector2(-12.0, 1.0), 12.0, puff_col)
+	_img_fill_circle(img, cc + Vector2(4.0, -5.0), 15.0, puff_col)
+	_img_fill_circle(img, cc + Vector2(18.0, 2.0), 11.0, puff_col)
+	_img_fill_circle(img, cc + Vector2(1.0, -9.0), 9.0, hi_col)
 	return _finalize_tile(img)
 
 static func _bake_water_tile(has_land: bool, alt_idx: int) -> ImageTexture:
+	# Luminous turquoise shallows & rich cerulean-sapphire ocean with painted sunlit ripples
 	var img := Image.create(BAKE_W, BAKE_H, false, Image.FORMAT_RGBA8)
-	var alt := 0.035 if alt_idx == 0 else 0.0
-	var base_w := Color(0.20, 0.58, 0.86) if has_land else Color(0.14, 0.44, 0.72)
-	base_w = Color(base_w.r + alt * 0.4, base_w.g + alt * 0.4, base_w.b + alt * 0.4)
-	_img_fill_poly(img, _bake_diamond(BAKE_C, 1.0, 1.0), base_w)
+	var alt := 0.028 if alt_idx == 0 else 0.0
+	var base_w := Color(0.22 + alt, 0.67 + alt, 0.78 + alt * 0.6) if has_land else Color(0.14 + alt * 0.6, 0.47 + alt, 0.68 + alt)
+	var pts := _bake_diamond(BAKE_C, 1.0, 1.0)
+	_img_fill_poly(img, pts, base_w)
+	# Soft painterly sunlit sheen on north-west half
+	_img_fill_tri(img, pts[0], BAKE_C, pts[3], Color(0.68, 0.94, 0.98, 0.12 if has_land else 0.08))
+	_img_fill_tri(img, pts[1], pts[2], BAKE_C, Color(0.05, 0.18, 0.32, 0.12))
+	# Gentle sunlit wave ripples
+	var rip_col := Color(0.86, 0.98, 1.0, 0.32 if has_land else 0.20)
+	var off_y := -6.0 if alt_idx == 0 else 4.0
+	_img_draw_line(img, BAKE_C + Vector2(-24.0, off_y), BAKE_C + Vector2(-6.0, off_y - 2.0), rip_col, 2.2)
+	_img_draw_line(img, BAKE_C + Vector2(8.0, -off_y + 2.0), BAKE_C + Vector2(26.0, -off_y), rip_col, 2.0)
 	return _finalize_tile(img)
 
 static func _bake_land_tile(terrain: int, alt_idx: int) -> ImageTexture:
+	# Warm Painted Fantasy Diorama (Dorfromantik / stylized Civ VI palette)
 	var img := Image.create(BAKE_W, BAKE_H, false, Image.FORMAT_RGBA8)
-	var alt := 0.035 if alt_idx == 0 else 0.0
+	var alt := 0.032 if alt_idx == 0 else 0.0
 	var top_col: Color
+	var side_left: Color
+	var side_right: Color
 	if terrain == GameTypes.Terrain.GRASS:
-		top_col = Color(0.36 + alt, 0.72 + alt, 0.38 + alt * 0.5)
+		top_col = Color(0.45 + alt, 0.72 + alt * 0.8, 0.34 + alt * 0.4)
+		side_left = Color(0.48, 0.35, 0.24)
+		side_right = Color(0.35, 0.25, 0.17)
 	elif terrain == GameTypes.Terrain.FOREST:
-		top_col = Color(0.27 + alt, 0.60 + alt, 0.33 + alt * 0.5)
+		top_col = Color(0.36 + alt, 0.62 + alt * 0.7, 0.30 + alt * 0.4)
+		side_left = Color(0.42, 0.31, 0.21)
+		side_right = Color(0.30, 0.22, 0.15)
 	else:
-		top_col = Color(0.42 + alt, 0.48 + alt, 0.56 + alt)
+		top_col = Color(0.56 + alt, 0.54 + alt * 0.8, 0.48 + alt * 0.6)
+		side_left = Color(0.42, 0.38, 0.34)
+		side_right = Color(0.30, 0.27, 0.25)
 	var top := _bake_diamond(BAKE_C, 1.0, 1.0)
-	var depth := 10.0
-	_img_fill_poly(img, PackedVector2Array([top[3], top[2], top[2] + Vector2(0.0, depth), top[3] + Vector2(0.0, depth)]), top_col.darkened(0.32))
-	_img_fill_poly(img, PackedVector2Array([top[2], top[1], top[1] + Vector2(0.0, depth), top[2] + Vector2(0.0, depth)]), top_col.darkened(0.45))
+	var depth := 12.0
+	# Warm earthy tabletop cliff edges
+	_img_fill_poly(img, PackedVector2Array([top[3], top[2], top[2] + Vector2(0.0, depth), top[3] + Vector2(0.0, depth)]), side_left)
+	_img_fill_poly(img, PackedVector2Array([top[2], top[1], top[1] + Vector2(0.0, depth), top[2] + Vector2(0.0, depth)]), side_right)
 	_img_fill_poly(img, top, top_col)
-	for i: int in range(4):
-		_img_draw_line(img, top[i], top[(i + 1) % 4], Color(1.0, 1.0, 1.0, 0.12), 1.8)
+	# Warm golden-hour directional shading (sun from top-left)
+	_img_fill_tri(img, top[0], BAKE_C, top[3], Color(1.0, 0.96, 0.72, 0.12))
+	_img_fill_tri(img, top[1], top[2], BAKE_C, Color(0.14, 0.20, 0.10, 0.10))
+	# Crisp soft rim light on sunlit edges
+	_img_draw_line(img, top[3], top[0], Color(1.0, 0.98, 0.82, 0.28), 2.0)
+	_img_draw_line(img, top[0], top[1], Color(1.0, 0.98, 0.82, 0.18), 1.8)
+	_img_draw_line(img, top[1], top[2], Color(0.18, 0.14, 0.10, 0.22), 1.6)
+	_img_draw_line(img, top[2], top[3], Color(0.18, 0.14, 0.10, 0.22), 1.6)
+
 	if terrain == GameTypes.Terrain.GRASS:
-		var tuft := top_col.darkened(0.18)
-		for g_off: Vector2 in [Vector2(-24.0, -6.0), Vector2(22.0, 8.0)]:
+		# Soft painterly meadow dabs & tiny golden wildflowers
+		_img_fill_circle(img, BAKE_C + Vector2(-20.0, -4.0), 16.0, Color(0.56, 0.80, 0.36, 0.22))
+		_img_fill_circle(img, BAKE_C + Vector2(18.0, 6.0), 14.0, Color(0.36, 0.62, 0.28, 0.18))
+		var tuft := top_col.darkened(0.22)
+		for g_off: Vector2 in [Vector2(-26.0, -6.0), Vector2(22.0, 8.0), Vector2(-4.0, 14.0)]:
 			var gp := BAKE_C + g_off
-			_img_draw_line(img, gp, gp + Vector2(-4.0, -8.0), tuft, 2.4)
-			_img_draw_line(img, gp, gp + Vector2(4.0, -7.0), tuft, 2.4)
+			_img_draw_line(img, gp, gp + Vector2(-3.5, -7.0), tuft, 2.2)
+			_img_draw_line(img, gp, gp + Vector2(3.5, -6.0), tuft, 2.2)
+		if alt_idx == 0:
+			_img_fill_circle(img, BAKE_C + Vector2(-18.0, 8.0), 2.4, Color(1.0, 0.90, 0.42, 0.85))
+			_img_fill_circle(img, BAKE_C + Vector2(14.0, -10.0), 2.1, Color(1.0, 0.96, 0.88, 0.80))
+		else:
+			_img_fill_circle(img, BAKE_C + Vector2(20.0, -4.0), 2.3, Color(1.0, 0.86, 0.40, 0.80))
 	elif terrain == GameTypes.Terrain.FOREST:
-		var trees: Array[Vector2] = [Vector2(-24.0, -6.0), Vector2(24.0, -4.0), Vector2(0.0, 12.0)]
+		# Lush sunlit painted pine & oak clusters with warm ground shadows
+		var trees: Array[Vector2] = [Vector2(-25.0, -6.0), Vector2(24.0, -5.0), Vector2(-6.0, 6.0), Vector2(12.0, 12.0)]
 		for idx: int in range(trees.size()):
 			var tp := BAKE_C + trees[idx]
-			var sc := 2.0 if idx == 2 else 1.72
-			_img_draw_line(img, tp, tp + Vector2(0.0, -5.0 * sc), Color(0.38, 0.24, 0.14), 3.0 * sc)
-			for tier: int in range(2):
-				var y0 := -4.0 * sc - float(tier) * 6.5 * sc
-				var w := (10.5 - float(tier) * 2.8) * sc
-				var h := 11.5 * sc
-				var apex := tp + Vector2(0.0, y0 - h)
-				var mid_b := tp + Vector2(0.0, y0)
-				var left_pt := tp + Vector2(-w, y0)
-				var right_pt := tp + Vector2(w, y0)
-				_img_fill_tri(img, apex, mid_b, left_pt, Color(0.22, 0.62, 0.30))
-				_img_fill_tri(img, apex, right_pt, mid_b, Color(0.15, 0.45, 0.22))
-				_img_draw_line(img, left_pt, apex, Color(0.08, 0.22, 0.11, 0.85), 2.0)
-				_img_draw_line(img, apex, right_pt, Color(0.08, 0.22, 0.11, 0.85), 2.0)
-				_img_draw_line(img, right_pt, left_pt, Color(0.08, 0.22, 0.11, 0.85), 2.0)
+			var sc := 1.85 if idx >= 2 else 1.55
+			# Soft warm ground shadow
+			_img_fill_circle(img, tp + Vector2(4.0, 3.0), 11.0 * sc * 0.65, Color(0.14, 0.24, 0.12, 0.34))
+			_img_draw_line(img, tp, tp + Vector2(0.0, -5.5 * sc), Color(0.42, 0.26, 0.16), 3.2 * sc)
+			if idx % 2 == 0:
+				# Layered sunlit conifer
+				for tier: int in range(2):
+					var y0 := -4.5 * sc - float(tier) * 6.0 * sc
+					var w := (10.5 - float(tier) * 2.6) * sc
+					var h := 11.5 * sc
+					var apex := tp + Vector2(0.0, y0 - h)
+					var mid_b := tp + Vector2(0.0, y0)
+					var left_pt := tp + Vector2(-w, y0)
+					var right_pt := tp + Vector2(w, y0)
+					_img_fill_tri(img, apex, mid_b, left_pt, Color(0.28, 0.64, 0.30))
+					_img_fill_tri(img, apex, right_pt, mid_b, Color(0.17, 0.44, 0.22))
+					_img_draw_line(img, left_pt, apex, Color(0.12, 0.26, 0.12, 0.72), 1.8)
+					_img_draw_line(img, apex, right_pt, Color(0.10, 0.22, 0.10, 0.72), 1.8)
+			else:
+				# Fluffy painted deciduous oak crown (Dorfromantik charm!)
+				var cr := tp + Vector2(0.0, -13.0 * sc)
+				_img_fill_circle(img, cr + Vector2(4.0, 3.0), 9.0 * sc, Color(0.18, 0.46, 0.22))
+				_img_fill_circle(img, cr + Vector2(-4.0, 2.0), 9.2 * sc, Color(0.28, 0.64, 0.28))
+				_img_fill_circle(img, cr + Vector2(-1.0, -3.5), 8.2 * sc, Color(0.42, 0.74, 0.32))
+				_img_fill_circle(img, cr + Vector2(-4.5, -5.5), 4.2 * sc, Color(0.68, 0.86, 0.42, 0.55))
 	elif terrain == GameTypes.Terrain.MOUNTAIN:
-		for pk: Array in [[Vector2(-18.0, 4.0), 1.44], [Vector2(8.0, 10.0), 2.0]]:
+		# Sculpted sunlit alpine peaks with warm sandstone/granite faces & cream snow caps
+		for pk: Array in [[Vector2(-20.0, 4.0), 1.42], [Vector2(8.0, 11.0), 1.98]]:
 			var base: Vector2 = BAKE_C + pk[0]
 			var sc: float = pk[1]
-			var apex := base + Vector2(0.0, -24.0 * sc)
-			var left_pt := base + Vector2(-18.0 * sc, 2.0 * sc)
-			var right_pt := base + Vector2(18.0 * sc, 2.0 * sc)
-			var ridge := base + Vector2(1.5 * sc, 3.0 * sc)
-			_img_fill_tri(img, apex, ridge, left_pt, Color(0.60, 0.66, 0.74))
-			_img_fill_tri(img, apex, right_pt, ridge, Color(0.36, 0.42, 0.50))
-			var s_l := apex.lerp(left_pt, 0.36)
-			var s_m := apex.lerp(ridge, 0.38)
-			var s_r := apex.lerp(right_pt, 0.36)
-			_img_fill_tri(img, apex, s_m, s_l, Color(0.95, 0.97, 1.0))
+			var apex := base + Vector2(0.0, -25.0 * sc)
+			var left_pt := base + Vector2(-19.0 * sc, 2.5 * sc)
+			var right_pt := base + Vector2(19.0 * sc, 2.5 * sc)
+			var ridge := base + Vector2(2.0 * sc, 3.5 * sc)
+			_img_fill_tri(img, apex, ridge, left_pt, Color(0.72, 0.68, 0.62))
+			_img_fill_tri(img, apex, right_pt, ridge, Color(0.42, 0.44, 0.52))
+			var s_l := apex.lerp(left_pt, 0.38)
+			var s_m := apex.lerp(ridge, 0.40)
+			var s_r := apex.lerp(right_pt, 0.38)
+			_img_fill_tri(img, apex, s_m, s_l, Color(0.99, 0.97, 0.92))
 			_img_fill_tri(img, apex, s_r, s_m, Color(0.80, 0.86, 0.94))
-			_img_draw_line(img, left_pt, apex, Color(0.20, 0.25, 0.32, 0.85), 2.2)
-			_img_draw_line(img, apex, right_pt, Color(0.20, 0.25, 0.32, 0.85), 2.2)
+			_img_draw_line(img, left_pt, apex, Color(0.24, 0.22, 0.20, 0.72), 2.0)
+			_img_draw_line(img, apex, right_pt, Color(0.22, 0.24, 0.30, 0.72), 2.0)
 	return _finalize_tile(img)
 
 static func draw_fog(bv, c: Vector2, pos: Vector2i, season_tint: Color) -> void:
@@ -309,7 +390,37 @@ static func draw_resource(bv, res_type: int, tc: Vector2) -> void:
 			bv.draw_line(wp + Vector2(2.0, -7.0), wp + Vector2(-1.5, -15.0), Color(0.88, 0.97, 1.0, 0.90), 1.8, true)
 			bv.draw_line(wp + Vector2(2.0, -7.0), wp + Vector2(5.5, -14.5), Color(0.88, 0.97, 1.0, 0.90), 1.8, true)
 
+static func _draw_diorama_sprite(bv, tex: Texture2D, anchor: Vector2, target_h: float, tint: Color = Color.WHITE) -> void:
+	if tex == null:
+		return
+	var ts := tex.get_size()
+	if ts.y <= 0.0:
+		return
+	var sc := target_h / ts.y
+	var draw_size := ts * sc
+	var pos := Vector2(anchor.x - draw_size.x * 0.5, anchor.y - draw_size.y)
+	bv.draw_texture_rect(tex, Rect2(pos, draw_size), false, tint)
+
 static func draw_building(bv, tile: TileModel, tc: Vector2, owner_col: Color) -> void:
+	var bkey := ""
+	match tile.building:
+		GameTypes.BuildingType.LUMBER_HUT: bkey = "bldg_lumber_hut"
+		GameTypes.BuildingType.FARM: bkey = "bldg_farm"
+		GameTypes.BuildingType.MINE: bkey = "bldg_mine"
+		GameTypes.BuildingType.PORT: bkey = "bldg_port"
+		GameTypes.BuildingType.SAWMILL: bkey = "bldg_sawmill"
+		GameTypes.BuildingType.WINDMILL: bkey = "bldg_windmill"
+		GameTypes.BuildingType.FORGE: bkey = "bldg_forge"
+		GameTypes.BuildingType.MARKET: bkey = "bldg_market"
+		GameTypes.BuildingType.TEMPLE: bkey = "bldg_temple"
+	if bkey != "":
+		var btex := get_diorama_texture(bkey)
+		if btex != null:
+			var th := 66.0 if tile.building in [GameTypes.BuildingType.WINDMILL, GameTypes.BuildingType.TEMPLE, GameTypes.BuildingType.FORGE] else 60.0
+			_draw_diorama_sprite(bv, btex, tc + Vector2(0.0, 21.0), th)
+			if tile.building == GameTypes.BuildingType.TEMPLE:
+				bv._draw_text_shadow(tc + Vector2(-8.0, 14.0), "T%d" % tile.temple_level, 10, Color.GOLD)
+			return
 	match tile.building:
 		GameTypes.BuildingType.LUMBER_HUT:
 			_draw_house(bv, tc + Vector2(-3.0, 4.0), 16.0, 11.0, Color(0.68, 0.46, 0.26), Color(0.45, 0.28, 0.14))
@@ -387,6 +498,24 @@ static func draw_ruins(bv, tc: Vector2, _on_water: bool) -> void:
 
 static func draw_city(bv, tile: TileModel, tc: Vector2, owner_col: Color) -> void:
 	var lvl := clampi(tile.city_level, 1, 5)
+	var ckey := "city_1" if lvl <= 1 else ("city_2" if lvl == 2 else "city_castle")
+	var ctex := get_diorama_texture(ckey)
+	if ctex != null:
+		if tile.has_wall:
+			var wall := _diamond(tc + Vector2(0.0, 4.0), 0.88, 0.88)
+			wall.append(wall[0])
+			bv.draw_polyline(wall, Color(0.95, 0.92, 0.82), 4.0, true)
+			bv.draw_polyline(wall, owner_col.darkened(0.25), 1.6, true)
+		var th := 72.0 if lvl <= 1 else (78.0 if lvl == 2 else 86.0)
+		_draw_diorama_sprite(bv, ctex, tc + Vector2(0.0, 25.0), th)
+		# Subtle tribe banner crest at city base
+		bv.draw_circle(tc + Vector2(-28.0, 2.0), 5.0, owner_col)
+		bv.draw_arc(tc + Vector2(-28.0, 2.0), 5.0, 0.0, TAU, 12, OUT, 1.3, true)
+		if tile.is_capital:
+			var cr := tc + Vector2(0.0, -th + 22.0)
+			var crown := PackedVector2Array([cr + Vector2(-7.0, 3), cr + Vector2(-7.0, -3), cr + Vector2(-2.3, 0), cr + Vector2(0, -6.0), cr + Vector2(2.3, 0), cr + Vector2(7.0, -3), cr + Vector2(7.0, 3)])
+			_poly_outlined(bv, crown, Color(1.0, 0.86, 0.24), OUT, 1.2)
+		return
 	_poly_outlined(bv, _diamond(tc + Vector2(0.0, 4.0), 0.74, 0.74), Color(0.76, 0.78, 0.82, 0.72), owner_col.darkened(0.25), 1.5)
 	var wall_col := Color(0.94, 0.93, 0.88)
 	if tile.has_wall:
@@ -457,6 +586,25 @@ static func _draw_tower(bv, base: Vector2, w: float, h: float, wall_col: Color, 
 static func draw_unit(bv, unit: UnitModel, unit_key: String, uc: Vector2, p_color: Color, is_dimmed: bool, is_flashing: bool) -> void:
 	var hid := unit.is_hidden
 	var col := _tone(p_color, is_dimmed, is_flashing, hid)
+	var utex := get_diorama_texture("unit_" + unit_key)
+	if utex != null:
+		# Tabletop miniature tribe pedestal ring + soft ground shadow
+		var ped_y := 6.0
+		var ped_rx := 15.0 if unit_key in ["giant", "knight", "catapult", "airship"] else 12.5
+		var ped_ry := ped_rx * 0.48
+		var ped_pts := PackedVector2Array()
+		var sh_pts := PackedVector2Array()
+		for i: int in range(16):
+			var a := float(i) * TAU / 16.0
+			ped_pts.append(uc + Vector2(cos(a) * ped_rx, ped_y + sin(a) * ped_ry))
+			sh_pts.append(uc + Vector2(cos(a) * (ped_rx + 2.5), ped_y + 2.2 + sin(a) * (ped_ry + 1.2)))
+		bv.draw_colored_polygon(sh_pts, Color(0.04, 0.05, 0.08, 0.42))
+		_poly_outlined(bv, ped_pts, col, Color(1.0, 0.96, 0.86, 0.85) if not is_dimmed else OUT, 1.6)
+		var target_h := 54.0 if unit_key == "giant" else (48.0 if unit_key in ["knight", "rider", "airship", "catapult"] else 44.0)
+		var sprite_tint := _tone(Color.WHITE, is_dimmed, is_flashing, hid)
+		var y_anchor := uc + Vector2(0.0, 2.0 if unit_key == "airship" else 8.0)
+		_draw_diorama_sprite(bv, utex, y_anchor, target_h, sprite_tint)
+		return
 	var rim := col.lightened(0.22)
 	var shd := col.darkened(0.28)
 	var skin := _tone(Color(0.95, 0.82, 0.68), is_dimmed, is_flashing, hid)

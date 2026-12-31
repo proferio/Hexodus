@@ -62,12 +62,12 @@ func setup(has_saved: bool, state: GameState, challenge_label: String = "", prof
 	vbox.add_theme_constant_override("separation", 9)
 	card.add_child(vbox)
 
-	# Framed Panoramic Hero Banner (2x crisp artwork)
+	# Framed Panoramic Hero Banner (warm painted diorama key art)
 	var hero_path := "res://assets/menu_hero.png"
 	if ResourceLoader.exists(hero_path):
 		var hero_frame := PanelContainer.new()
 		hero_frame.clip_children = CanvasItem.CLIP_CHILDREN_AND_DRAW
-		hero_frame.custom_minimum_size = Vector2(532, 156)
+		hero_frame.custom_minimum_size = Vector2(532, 192)
 		var hero_style := StyleBoxFlat.new()
 		hero_style.bg_color = Color(0.06, 0.09, 0.16, 1.0)
 		hero_style.border_color = Color(0.88, 0.72, 0.30, 0.92)

@@ -41,6 +41,7 @@ static func serialize_state(state: GameState) -> String:
 			"owner_id": t.owner_id,
 			"tx": t.territory_city_pos.x, "ty": t.territory_city_pos.y,
 			"is_city": t.is_city, "is_capital": t.is_capital, "has_ruins": t.has_ruins,
+			"wonder": t.wonder,
 			"city_level": t.city_level, "city_name": t.city_name,
 			"population": t.population, "border_radius": t.border_radius,
 			"has_wall": t.has_wall, "bonus_income": t.bonus_income, "parks": t.parks,
@@ -58,6 +59,7 @@ static func serialize_state(state: GameState) -> String:
 			"kills": u.kills, "is_veteran": u.is_veteran, "is_hidden": u.is_hidden,
 			"ship_type": u.ship_type,
 			"hx": u.home_city_pos.x, "hy": u.home_city_pos.y,
+			"auto_explore": u.auto_explore,
 		})
 
 	var pending_arr := []
@@ -170,6 +172,7 @@ static func deserialize_state(text: String) -> GameState:
 		t.is_city = bool(td["is_city"])
 		t.is_capital = bool(td["is_capital"])
 		t.has_ruins = bool(td["has_ruins"])
+		t.wonder = int(td.get("wonder", 0))
 		t.city_level = int(td["city_level"])
 		t.city_name = str(td["city_name"])
 		t.population = int(td["population"])
@@ -195,6 +198,7 @@ static func deserialize_state(text: String) -> GameState:
 		u.is_hidden = bool(ud.get("is_hidden", false))
 		u.ship_type = int(ud.get("ship_type", 0))
 		u.home_city_pos = Vector2i(int(ud.get("hx", -1)), int(ud.get("hy", -1)))
+		u.auto_explore = bool(ud.get("auto_explore", false))
 		state.units[pos] = u
 
 	for cp: Array in d["pending"]:

@@ -22,6 +22,7 @@ var is_veteran: bool = false
 var is_hidden: bool = false
 var ship_type: int = GameTypes.ShipType.NONE
 var home_city_pos: Vector2i = Vector2i(-1, -1)
+var auto_explore: bool = false
 
 func _init(p_id: int, p_type: int, p_owner: int, p_pos: Vector2i) -> void:
 	id = p_id

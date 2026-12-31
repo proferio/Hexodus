@@ -27,6 +27,9 @@ var _rmb_panning := false
 var _rmb_press_screen_pos := Vector2.ZERO
 var _mmb_panning := false
 var _pinch_active := false
+var _shake_time := 0.0
+var _shake_duration := 0.0
+var _shake_intensity := 0.0
 var _press_hold_time := 0.0
 var _long_press_fired := false
 var _press_screen_pos := Vector2.ZERO
@@ -35,7 +38,24 @@ var max_bounds := Vector2(1200.0, 1400.0)
 var _touches: Dictionary = {}
 var _last_pinch_dist := 0.0
 
+func shake(intensity: float = 5.0, duration: float = 0.16) -> void:
+	if DisplayServer.get_name() == "headless":
+		return
+	_shake_intensity = maxf(_shake_intensity, intensity)
+	_shake_duration = maxf(duration, 0.01)
+	_shake_time = _shake_duration
+
 func _process(delta: float) -> void:
+	if _shake_time > 0.0:
+		_shake_time = maxf(0.0, _shake_time - delta)
+		if _shake_time <= 0.0:
+			offset = Vector2.ZERO
+			_shake_intensity = 0.0
+		else:
+			var t := _shake_time / maxf(_shake_duration, 0.01)
+			var amp := _shake_intensity * t
+			offset = Vector2(randf_range(-amp, amp), randf_range(-amp, amp))
+
 	if _dragging and not _panning and not _pinch_active and not _long_press_fired:
 		_press_hold_time += delta
 		if _press_hold_time >= LONG_PRESS_SECONDS:

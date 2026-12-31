@@ -53,6 +53,7 @@ func _init() -> void:
 	await _test_coalition_surrender_and_offer()
 	_test_capital_capture_elimination()
 	_test_cross_city_synergy_bonuses()
+	_test_wonders_tribe_passives_and_auto_explore()
 
 	if _failures.is_empty():
 		print("ALL REGRESSION CHECKS PASSED")
@@ -2411,3 +2412,51 @@ func _test_cross_city_synergy_bonuses() -> void:
 	var pop_before := city_b.population
 	GameEngine.build_synergy(st, Vector2i(7, 2), GameTypes.BuildingType.FORGE)
 	_assert(city_b.population == pop_before + 2, "Forge in CityB counts Mine across border (+2 pop)")
+
+func _test_wonders_tribe_passives_and_auto_explore() -> void:
+	# 1. Map generation spawns 1-3 Natural Wonders scaled by map size
+	var s20 := GameEngine.create_new_game(20, 20, GameTypes.GameMode.MIGHT, GameTypes.Difficulty.NORMAL, GameTypes.TribeId.AZURE, GameTypes.MapType.CONTINENTS, GameTypes.TribeId.NORD, 0, 2, 12345)
+	var w_cnt := 0
+	for t: TileModel in s20.tiles.values():
+		if t.wonder != GameTypes.WonderType.NONE:
+			w_cnt += 1
+	_assert(w_cnt >= 1 and w_cnt <= 2, "20x20 map spawns 1-2 Natural Wonders (got %d)" % w_cnt)
+
+	# 2. Controlled Wonders grant +2★/turn, Volcano +1 Adj Atk, Oasis +2 Adj Heal, and persist in SaveManager
+	var s := GameState.new(10, 10)
+	for y: int in range(10):
+		for x: int in range(10):
+			s.tiles[Vector2i(x, y)] = TileModel.new(Vector2i(x, y), GameTypes.Terrain.GRASS)
+	var p0 := PlayerState.new(0, "Krag", Color.PURPLE, 20, false)
+	p0.tribe_id = GameTypes.TribeId.KRAG
+	var p1 := PlayerState.new(1, "Tide", Color.CYAN, 20, true)
+	p1.tribe_id = GameTypes.TribeId.TIDE
+	s.players = [p0, p1]
+	GameEngine._setup_city(s, Vector2i(2, 2), 0, true, "Ironpeak")
+	var base_inc := s.get_player_income(0)
+	var wt := s.get_tile(Vector2i(3, 2))
+	wt.wonder = GameTypes.WonderType.OBSIDIAN_VOLCANO
+	_assert(s.get_player_income(0) == base_inc + 2, "Controlled Natural Wonder grants +2★/turn")
+	var u0 := GameEngine._spawn_unit(s, GameTypes.UnitType.WARRIOR, 0, Vector2i(2, 2))
+	u0.auto_explore = true
+	var eff0 := GameEngine.get_effective_stats(s, u0)
+	_assert(int(eff0["attack"]) == u0.attack + 1, "Obsidian Volcano grants +1 Atk to adjacent friendly unit")
+	wt.wonder = GameTypes.WonderType.SACRED_OASIS
+	u0.hp = 4
+	_assert(GameEngine.get_heal_amount(s, u0) == 6, "Sacred Oasis grants +2 extra heal (4 -> 6) to adjacent friendly unit")
+
+	# 3. Krag Forge +1★/turn & Tide Water Recover +2 HP
+	var ft := s.get_tile(Vector2i(2, 3))
+	ft.building = GameTypes.BuildingType.FORGE
+	_assert(s.get_player_income(0) == base_inc + 3, "Krag Forge grants +1★/turn passive income")
+	var water_t := s.get_tile(Vector2i(7, 7))
+	water_t.terrain = GameTypes.Terrain.WATER
+	var u1 := GameEngine._spawn_unit(s, GameTypes.UnitType.WARRIOR, 1, Vector2i(7, 7))
+	u1.hp = 4
+	_assert(GameEngine.get_heal_amount(s, u1) == 4, "Tide unit on Water recovers +2 extra HP (2 -> 4)")
+
+	# 4. SaveManager round-trip preserves wonder & auto_explore
+	var raw := SaveManager.serialize_state(s)
+	var loaded := SaveManager.deserialize_state(raw)
+	_assert(loaded.get_tile(Vector2i(3, 2)).wonder == GameTypes.WonderType.SACRED_OASIS, "SaveManager preserves tile wonder")
+	_assert(loaded.get_unit_at(Vector2i(2, 2)).auto_explore == true, "SaveManager preserves unit auto_explore")

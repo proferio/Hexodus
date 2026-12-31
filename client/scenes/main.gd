@@ -98,6 +98,10 @@ var _actions_near_tile: bool = true
 var _floating_actions_panel: PanelContainer = null
 var _floating_actions_title: Label = null
 var _floating_actions_grid: GridContainer = null
+var _auto_explore_btn: Button = null
+var _next_unit_btn: Button = null
+var _pause_overlay: ColorRect = null
+var _pause_btns: Dictionary = {}
 var _match_mode: int = GameTypes.GameMode.MIGHT
 var _match_size: int = 20
 var _match_diff: int = GameTypes.Difficulty.NORMAL
@@ -285,6 +289,8 @@ func _ready() -> void:
 	_apply_readable_panel_styles()
 	_setup_bottom_action_bar()
 	_setup_floating_actions_ui()
+	_setup_pause_modal()
+	_setup_pc_controls_help()
 	_apply_safe_area_margins()
 	get_viewport().size_changed.connect(_apply_safe_area_margins)
 	var saved := SaveManager.load_game()
@@ -711,12 +717,16 @@ func _on_board_tapped(world_pos: Vector2) -> void:
 
 	if selected_unit != null and pos in _sel_targets:
 		_clear_undo()
+		selected_unit.auto_explore = false
 		var target_u := state.get_unit_at(pos)
 		var att_old_pos := selected_unit.pos
 		var att_range := int(GameEngine.get_effective_stats(state, selected_unit).get("range", 1))
 		var prev := GameEngine.preview_attack(state, selected_unit, pos)
 		msg = GameEngine.attack_unit(state, selected_unit, pos)
 		sfx.play("ranged" if att_range > 1 else "attack")
+		var is_kill: bool = bool(prev.get("kills", false))
+		camera.shake(7.5 if is_kill else 4.0, 0.16)
+		board_view.spawn_burst(pos, Color(1.0, 0.80, 0.25) if is_kill else Color(1.0, 0.36, 0.28), 14 if is_kill else 8)
 		if selected_unit.pos == pos:
 			board_view.animate_unit_move(selected_unit.id, att_old_pos, pos)
 			selected_pos = pos
@@ -740,6 +750,7 @@ func _on_board_tapped(world_pos: Vector2) -> void:
 		return
 
 	if selected_unit != null and pos in _sel_moves:
+		selected_unit.auto_explore = false
 		var can_record_undo := _online_match_id == "" and not _is_tutorial_match and state.current_player_id == 0
 		var pre_explored := state.players[0].explored_tiles.size() if can_record_undo else 0
 		var pre_snap := SaveManager.serialize_state(state) if can_record_undo else ""
@@ -843,6 +854,7 @@ func _run_tile_action(action_fn: Callable) -> void:
 		sfx.play("level_up" if state.pending_level_ups.size() > 0 else base_sfx)
 		if "10★" in msg:
 			board_view.add_floating_text(selected_pos, "+10★!", Color(1.0, 0.86, 0.30))
+		board_view.spawn_burst(selected_pos, Color(0.96, 0.85, 0.38), 8, 48.0)
 		if _tut_step == 1:
 			_advance_tutorial(2)
 		_autosave_if_solo()
@@ -947,6 +959,8 @@ func _on_perk_chosen(perk: int) -> void:
 	_clear_undo()
 	var city_pos: Vector2i = state.pending_level_ups[0]["pos"]
 	var msg := GameEngine.apply_city_perk(state, city_pos, perk)
+	board_view.spawn_burst(city_pos, Color(1.0, 0.88, 0.35), 16, 72.0)
+	camera.shake(3.5, 0.12)
 	if _is_tutorial_match and _tut_step == 2:
 		selected_pos = Vector2i(-1, -1)
 	_autosave_if_solo()
@@ -1123,6 +1137,9 @@ func _on_end_turn_pressed() -> void:
 	var final_msg := ai_msg if ai_msg != "" else "%s's turn." % state.get_current_player().name
 	if state.winner_id == -1 and state.current_player_id == 0:
 		sfx.play("turn_start")
+		var ae_note := _run_auto_explore_for_current_player()
+		if ae_note != "":
+			final_msg = ae_note
 	_autosave_if_solo()
 	_refresh_selection_and_hud(final_msg)
 
@@ -1285,6 +1302,8 @@ func _refresh_selection_and_hud(status_msg: String, state_changed: bool = true) 
 			end_turn_btn.text = "Bot Turn..." if (_ai_playing or player.is_ai) else "Waiting..."
 			end_turn_btn.add_theme_stylebox_override("normal", _btn_end_wait_style)
 			end_turn_btn.add_theme_stylebox_override("hover", _btn_end_wait_hover)
+			if _next_unit_btn != null:
+				_next_unit_btn.visible = false
 		elif ready_units.size() > 0:
 			end_turn_btn.disabled = _ai_playing
 			ready_btn.text = "Next Unit (%d)" % ready_units.size()
@@ -1293,6 +1312,9 @@ func _refresh_selection_and_hud(status_msg: String, state_changed: bool = true) 
 			end_turn_btn.text = "End Turn"
 			end_turn_btn.add_theme_stylebox_override("normal", _btn_end_wait_style)
 			end_turn_btn.add_theme_stylebox_override("hover", _btn_end_wait_hover)
+			if _next_unit_btn != null:
+				_next_unit_btn.visible = state.winner_id == -1
+				_next_unit_btn.text = "▶ Next Unit (%d) [Tab]" % ready_units.size() if _is_desktop_platform() else "▶ Next Unit (%d)" % ready_units.size()
 		else:
 			end_turn_btn.disabled = _ai_playing
 			ready_btn.text = "All Moved"
@@ -1301,6 +1323,8 @@ func _refresh_selection_and_hud(status_msg: String, state_changed: bool = true) 
 			end_turn_btn.text = "END TURN ✓"
 			end_turn_btn.add_theme_stylebox_override("normal", _btn_end_ready_style)
 			end_turn_btn.add_theme_stylebox_override("hover", _btn_end_ready_hover)
+			if _next_unit_btn != null:
+				_next_unit_btn.visible = false
 
 	if _undo_btn != null:
 		_undo_btn.visible = _undo_snapshot != "" and not _ai_playing and _online_match_id == "" and state != null and state.winner_id == -1
@@ -1327,6 +1351,16 @@ func _refresh_selection_and_hud(status_msg: String, state_changed: bool = true) 
 	if disband_btn.visible:
 		var refund := maxi(1, int(GameTypes.UNIT_STATS[selected_unit.unit_type]["cost"]) / 2)
 		disband_btn.text = "Disband (+%d★)" % refund
+	if _auto_explore_btn != null:
+		var can_ae := (
+			state.winner_id == -1
+			and not _is_tutorial_match
+			and selected_unit != null
+			and selected_unit.owner_id == state.current_player_id
+		)
+		_auto_explore_btn.visible = can_ae
+		if can_ae:
+			_auto_explore_btn.text = "Auto-Explore: ON [E]" if selected_unit.auto_explore else "Auto-Explore [E]"
 
 	# Harvest & Infrastructure buttons
 	var show_harvest := false
@@ -1470,11 +1504,14 @@ func _refresh_selection_and_hud(status_msg: String, state_changed: bool = true) 
 			rbtn.add_theme_stylebox_override("hover", _btn_train_hover)
 			rbtn.pressed.connect(func():
 				var ru := state.get_unit_at(selected_pos)
+				var r_pos := selected_pos
 				var rmsg := GameEngine.examine_ruins(state, ru)
 				if rmsg != "":
 					_clear_undo()
 					_event_bubble_text = "ANCIENT RUINS!\n" + rmsg.replace("Ruins explored! ", "")
 					sfx.play("level_up")
+					board_view.spawn_burst(r_pos, Color(1.0, 0.86, 0.32), 16, 68.0)
+					selected_pos = Vector2i(-1, -1)
 					_autosave_if_solo()
 					_refresh_selection_and_hud(rmsg)
 			)
@@ -1518,7 +1555,17 @@ func _refresh_selection_and_hud(status_msg: String, state_changed: bool = true) 
 			if ch is Button and (ch as Button).visible:
 				action_count += 1
 	var has_actions := action_count > 0
-	var use_floating := _is_desktop_platform() and _actions_near_tile and has_actions and state.in_bounds(selected_pos)
+	var sel_u_done := false
+	if state.in_bounds(selected_pos):
+		var su_chk := state.get_unit_at(selected_pos)
+		if su_chk != null and su_chk.owner_id == state.current_player_id and su_chk.has_moved and su_chk.has_attacked:
+			sel_u_done = true
+	var has_non_mgmt_action := false
+	for ab: Button in _get_visible_action_buttons():
+		if ab != disband_btn and ab != _auto_explore_btn:
+			has_non_mgmt_action = true
+			break
+	var use_floating := _is_desktop_platform() and _actions_near_tile and has_actions and state.in_bounds(selected_pos) and (not sel_u_done or has_non_mgmt_action)
 	if _action_scroll != null:
 		_action_scroll.visible = has_actions and not use_floating
 		if has_actions and not use_floating:
@@ -1891,6 +1938,7 @@ func _is_text_input_focused() -> bool:
 func _is_any_modal_open() -> bool:
 	return (
 		(state != null and state.pending_level_ups.size() > 0)
+		or (_pause_overlay != null and _pause_overlay.visible)
 		or tech_modal.visible
 		or help_modal.visible
 		or setup_modal.visible
@@ -2026,6 +2074,10 @@ func _unhandled_input(event: InputEvent) -> void:
 						_on_open_tech_modal()
 						get_viewport().set_input_as_handled()
 						return
+					KEY_E:
+						_on_toggle_auto_explore_pressed()
+						get_viewport().set_input_as_handled()
+						return
 					KEY_P:
 						_open_diplomacy_modal()
 						get_viewport().set_input_as_handled()
@@ -2075,6 +2127,9 @@ func _unhandled_input(event: InputEvent) -> void:
 			_confirm_overlay.visible = false
 			_pending_confirm_cb = Callable()
 			get_viewport().set_input_as_handled()
+		elif _pause_overlay != null and _pause_overlay.visible:
+			_pause_overlay.visible = false
+			get_viewport().set_input_as_handled()
 		elif _title_overlay != null and _title_overlay.visible:
 			_title_overlay.visible = false
 			_is_title_preview = false
@@ -2117,6 +2172,9 @@ func _unhandled_input(event: InputEvent) -> void:
 			selected_pos = Vector2i(-1, -1)
 			sfx.play("tap")
 			_refresh_selection_and_hud("", false)
+			get_viewport().set_input_as_handled()
+		else:
+			_open_pause_modal()
 			get_viewport().set_input_as_handled()
 
 func _setup_diplomacy_ui() -> void:
@@ -2242,8 +2300,8 @@ func _setup_header_ui() -> void:
 	top_bar.custom_minimum_size = Vector2(0, 54)
 	top_hbox.add_theme_constant_override("separation", 6)
 
-	# Hide legacy flat labels & minor clutter buttons (preserved in tree for compatibility)
-	for ctrl: Control in [mode_label, turn_label, stars_label, score_btn, zoom_out_btn, zoom_in_btn, tips_toggle_btn, help_btn]:
+	# Hide legacy flat labels & secondary clutter buttons (all accessible via Pause/Settings & hotkeys)
+	for ctrl: Control in [mode_label, turn_label, stars_label, score_btn, zoom_out_btn, zoom_in_btn, tips_toggle_btn, help_btn, sfx_toggle_btn, ready_btn, _cities_btn, _log_btn]:
 		if ctrl != null:
 			ctrl.visible = false
 
@@ -2296,7 +2354,17 @@ func _setup_header_ui() -> void:
 		top_hbox.add_child(w)
 		top_hbox.move_child(w, insert_idx)
 		insert_idx += 1
+	(_chip_units["panel"] as Control).visible = false
 	top_hbox.move_child(season_label, insert_idx)
+	var header_spacer := Control.new()
+	header_spacer.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	header_spacer.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	top_hbox.add_child(header_spacer)
+	top_hbox.move_child(header_spacer, insert_idx + 1)
+	if _is_desktop_platform():
+		tech_btn.text = "Tech [T]"
+		if _diplo_btn != null:
+			_diplo_btn.text = "Diplo [P]"
 
 	# Right Zone: Live Visual Style Toggle + Compact Menu
 	var util_norm := StyleBoxFlat.new()
@@ -2311,8 +2379,9 @@ func _setup_header_ui() -> void:
 	util_hov.bg_color = Color(0.22, 0.29, 0.42, 1.0)
 
 	_style_btn = Button.new()
-	_style_btn.text = "Modern"
-	_style_btn.tooltip_text = "Visual Style: Modern (vector) / Classic (pixel) — tap to switch"
+	_style_btn.text = "Diorama"
+	_style_btn.visible = false
+	_style_btn.tooltip_text = "Visual Style: Painted Diorama / Classic Pixel — tap to switch"
 	_style_btn.add_theme_stylebox_override("normal", util_norm)
 	_style_btn.add_theme_stylebox_override("hover", util_hov)
 	_style_btn.add_theme_font_size_override("font_size", 12)
@@ -2341,6 +2410,8 @@ func _setup_header_ui() -> void:
 	_menu_btn.add_theme_stylebox_override("hover", util_hov)
 	_menu_btn.add_theme_font_size_override("font_size", 12)
 	var pop := _menu_btn.get_popup()
+	pop.add_item("Pause & Settings (Esc)", 11)
+	pop.add_separator()
 	pop.add_item("New Game / Setup", 4)
 	pop.add_separator()
 	pop.add_item("Rankings & Profile", 5)
@@ -2398,6 +2469,8 @@ func _setup_header_ui() -> void:
 				_toggle_edge_scroll()
 			10:
 				_toggle_actions_near_tile()
+			11:
+				_open_pause_modal()
 			8:
 				_quit_to_desktop()
 	)
@@ -2430,6 +2503,14 @@ func _setup_bottom_action_bar() -> void:
 		temple_btn, grow_forest_btn, bridge_btn, monument_btn,
 		upgrade_box, train_box,
 	]
+	_auto_explore_btn = Button.new()
+	_auto_explore_btn.text = "Auto-Explore [E]"
+	_auto_explore_btn.tooltip_text = "Automatically explore fog each turn; pauses if an enemy or ruin is spotted"
+	_auto_explore_btn.visible = false
+	_auto_explore_btn.add_theme_stylebox_override("normal", _btn_action_style)
+	_auto_explore_btn.add_theme_stylebox_override("hover", _btn_action_hover)
+	_auto_explore_btn.pressed.connect(_on_toggle_auto_explore_pressed)
+	action_nodes.insert(4, _auto_explore_btn)
 	for ctrl: Control in action_nodes:
 		if ctrl == null:
 			continue
@@ -2469,17 +2550,38 @@ func _setup_bottom_action_bar() -> void:
 	_undo_btn.add_theme_stylebox_override("hover", _btn_action_hover)
 	_undo_btn.pressed.connect(_on_undo_move_pressed)
 
+	_next_unit_btn = Button.new()
+	_next_unit_btn.text = "▶ Next Unit [Tab]"
+	_next_unit_btn.tooltip_text = "Jump to next unit with remaining actions (Tab)"
+	_next_unit_btn.visible = false
+	_next_unit_btn.custom_minimum_size = Vector2(158, 42)
+	_next_unit_btn.add_theme_font_size_override("font_size", 13)
+	var nu_norm := StyleBoxFlat.new()
+	nu_norm.bg_color = Color(0.11, 0.44, 0.36, 1.0)
+	nu_norm.border_color = Color(0.32, 0.90, 0.72, 1.0)
+	nu_norm.set_border_width_all(2)
+	nu_norm.set_corner_radius_all(8)
+	nu_norm.set_content_margin_all(6)
+	var nu_hov := nu_norm.duplicate()
+	nu_hov.bg_color = Color(0.15, 0.56, 0.46, 1.0)
+	_next_unit_btn.add_theme_stylebox_override("normal", nu_norm)
+	_next_unit_btn.add_theme_stylebox_override("hover", nu_hov)
+	_next_unit_btn.add_theme_color_override("font_color", Color(0.95, 1.0, 0.98))
+	_next_unit_btn.pressed.connect(_on_next_ready_unit_pressed)
+
 	bot_hbox.add_child(_action_left_btn)
 	bot_hbox.add_child(_action_scroll)
 	bot_hbox.add_child(_action_right_btn)
 	bot_hbox.add_child(_undo_btn)
+	bot_hbox.add_child(_next_unit_btn)
 	if end_turn_btn != null and end_turn_btn.get_parent() == bot_hbox:
 		var et_idx := end_turn_btn.get_index()
 		bot_hbox.move_child(_action_left_btn, et_idx)
 		bot_hbox.move_child(_action_scroll, et_idx + 1)
 		bot_hbox.move_child(_action_right_btn, et_idx + 2)
 		bot_hbox.move_child(_undo_btn, et_idx + 3)
-		end_turn_btn.custom_minimum_size = Vector2(126, 42)
+		bot_hbox.move_child(_next_unit_btn, et_idx + 4)
+		end_turn_btn.custom_minimum_size = Vector2(132, 42)
 	get_viewport().size_changed.connect(func(): call_deferred("_sync_action_scroll_arrows"))
 
 func _sync_action_scroll_arrows() -> void:
@@ -2504,7 +2606,8 @@ func _on_toggle_visual_style() -> void:
 
 func _sync_visual_style_btn() -> void:
 	if _style_btn != null and board_view != null:
-		_style_btn.text = "Modern" if board_view.visual_style == BoardView.VisualStyle.MODERN else "Classic"
+		_style_btn.text = "Painted Diorama" if board_view.visual_style == BoardView.VisualStyle.MODERN else "Classic Pixel"
+	_refresh_pause_modal_labels()
 
 func _load_visual_style_pref() -> void:
 	var path := "user://visual_style.cfg"
@@ -3012,29 +3115,39 @@ func _setup_floating_actions_ui() -> void:
 	get_viewport().size_changed.connect(_reposition_floating_actions)
 
 func _get_visible_action_buttons() -> Array[Button]:
-	var result: Array[Button] = []
+	var enabled_btns: Array[Button] = []
+	var disabled_btns: Array[Button] = []
+	var raw: Array[Button] = []
 	if _action_strip != null:
 		for ch: Node in _action_strip.get_children():
 			if ch is Button and (ch as Button).visible:
-				result.append(ch as Button)
+				raw.append(ch as Button)
 	if upgrade_box != null:
 		for ch: Node in upgrade_box.get_children():
 			if ch is Button and (ch as Button).visible:
-				result.append(ch as Button)
+				raw.append(ch as Button)
 	if train_box != null:
 		for ch: Node in train_box.get_children():
 			if ch is Button and (ch as Button).visible:
-				result.append(ch as Button)
+				raw.append(ch as Button)
+	for b: Button in raw:
+		if b.disabled:
+			disabled_btns.append(b)
+		else:
+			enabled_btns.append(b)
+	var result: Array[Button] = []
+	result.append_array(enabled_btns)
+	result.append_array(disabled_btns)
 	return result
 
 func _trigger_action_hotkey(idx: int) -> bool:
-	var btns := _get_visible_action_buttons()
-	if idx < 0 or idx >= btns.size():
+	var enabled_only: Array[Button] = []
+	for b: Button in _get_visible_action_buttons():
+		if not b.disabled:
+			enabled_only.append(b)
+	if idx < 0 or idx >= enabled_only.size():
 		return false
-	var target := btns[idx]
-	if target.disabled:
-		return false
-	target.pressed.emit()
+	enabled_only[idx].pressed.emit()
 	return true
 
 func _refresh_floating_actions(show_floating: bool) -> void:
@@ -3049,39 +3162,93 @@ func _refresh_floating_actions(show_floating: bool) -> void:
 	if btns.is_empty():
 		_floating_actions_panel.visible = false
 		return
-	_floating_actions_grid.columns = 1 if btns.size() <= 3 else 2
+
+	# Separate clearly into actionable (enabled) vs locked/unaffordable (disabled)
+	var enabled_btns: Array[Button] = []
+	var disabled_btns: Array[Button] = []
+	for b: Button in btns:
+		if b.disabled:
+			disabled_btns.append(b)
+		else:
+			enabled_btns.append(b)
+
+	var total_shown := enabled_btns.size() + disabled_btns.size()
+	_floating_actions_grid.columns = 1 if total_shown <= 4 else 2
+
 	var header := "Actions"
 	if state != null and state.in_bounds(selected_pos):
 		var u := state.get_unit_at(selected_pos)
 		var t := state.get_tile(selected_pos)
 		if u != null:
-			header = "%s · Actions" % u.get_display_name()
+			header = "%s · %d/%d HP" % [u.get_display_name(), u.hp, u.max_hp]
 		elif t != null and t.is_city:
-			header = "%s · Train / Build" % t.city_name
+			header = "%s (Lv.%d)" % [t.city_name, t.city_level]
 		elif t != null:
-			header = "Tile Actions"
-	_floating_actions_title.text = header + "  [1-%d]" % mini(btns.size(), 9)
-	for i: int in range(btns.size()):
-		var orig := btns[i]
+			header = str(GameTypes.TERRAIN_NAMES.get(t.terrain, "Tile"))
+	if enabled_btns.size() > 0:
+		_floating_actions_title.text = "%s  ·  %d ready [1-%d]" % [header, enabled_btns.size(), mini(enabled_btns.size(), 9)]
+	else:
+		_floating_actions_title.text = "%s  ·  Need more ★ / Tech" % header
+
+	var disabled_style := StyleBoxFlat.new()
+	disabled_style.bg_color = Color(0.08, 0.10, 0.14, 0.72)
+	disabled_style.border_color = Color(0.22, 0.26, 0.34, 0.55)
+	disabled_style.set_border_width_all(1)
+	disabled_style.set_corner_radius_all(6)
+	disabled_style.set_content_margin_all(6)
+
+	var hotkey_num := 1
+	for orig: Button in enabled_btns:
 		var clone := Button.new()
-		var prefix := "[%d] " % (i + 1) if i < 9 else ""
-		clone.text = prefix + orig.text
-		clone.disabled = orig.disabled
+		var prefix := "[%d] " % hotkey_num if hotkey_num <= 9 else ""
+		hotkey_num += 1
+		var label_txt := orig.text
+		if "Examine Ruins" in label_txt or "Open Treasure" in label_txt or "Hunt Whale" in label_txt:
+			label_txt += " · Ends Turn"
+		clone.text = prefix + label_txt
+		clone.disabled = false
 		clone.tooltip_text = orig.tooltip_text
-		clone.custom_minimum_size = Vector2(138, 34)
+		clone.custom_minimum_size = Vector2(150, 34)
 		clone.size_flags_horizontal = Control.SIZE_EXPAND_FILL
 		clone.add_theme_font_size_override("font_size", 12)
-		var norm := orig.get_theme_stylebox("normal")
-		var hov := orig.get_theme_stylebox("hover")
-		if norm != null:
-			clone.add_theme_stylebox_override("normal", norm)
-		if hov != null:
-			clone.add_theme_stylebox_override("hover", hov)
+		if orig == disband_btn:
+			var d_norm := StyleBoxFlat.new()
+			d_norm.bg_color = Color(0.24, 0.11, 0.13, 0.96)
+			d_norm.border_color = Color(0.68, 0.30, 0.34, 0.95)
+			d_norm.set_border_width_all(1)
+			d_norm.set_corner_radius_all(6)
+			d_norm.set_content_margin_all(6)
+			var d_hov := d_norm.duplicate()
+			d_hov.bg_color = Color(0.36, 0.15, 0.18, 1.0)
+			clone.add_theme_stylebox_override("normal", d_norm)
+			clone.add_theme_stylebox_override("hover", d_hov)
+			clone.add_theme_color_override("font_color", Color(1.0, 0.78, 0.78))
+		else:
+			var norm := orig.get_theme_stylebox("normal")
+			var hov := orig.get_theme_stylebox("hover")
+			if norm != null:
+				clone.add_theme_stylebox_override("normal", norm)
+			if hov != null:
+				clone.add_theme_stylebox_override("hover", hov)
+			clone.add_theme_color_override("font_color", Color(0.96, 0.98, 1.0))
 		clone.pressed.connect(func():
 			if is_instance_valid(orig) and not orig.disabled:
 				orig.pressed.emit()
 		)
 		_floating_actions_grid.add_child(clone)
+
+	for orig: Button in disabled_btns:
+		var clone := Button.new()
+		clone.text = "🔒 " + orig.text
+		clone.disabled = true
+		clone.tooltip_text = orig.tooltip_text
+		clone.custom_minimum_size = Vector2(150, 30)
+		clone.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+		clone.add_theme_font_size_override("font_size", 11)
+		clone.add_theme_stylebox_override("disabled", disabled_style)
+		clone.add_theme_color_override("font_disabled_color", Color(0.50, 0.56, 0.66, 0.75))
+		_floating_actions_grid.add_child(clone)
+
 	_floating_actions_panel.visible = true
 	_floating_actions_panel.reset_size()
 	call_deferred("_reposition_floating_actions")
@@ -3096,17 +3263,57 @@ func _reposition_floating_actions() -> void:
 	if vp == null:
 		return
 	var vp_size := vp.get_visible_rect().size
-	var tile_world := board_view.tile_to_world(selected_pos)
-	var tile_screen := vp.get_canvas_transform() * tile_world
+	var xform := vp.get_canvas_transform()
+	var tile_screen := xform * board_view.tile_to_world(selected_pos)
 	var psize := _floating_actions_panel.get_combined_minimum_size()
 	var margin := 14.0
 	var top_limit := (top_bar.size.y if top_bar != null and top_bar.size.y > 0.0 else 56.0) + 10.0
 	var bot_limit := vp_size.y - (bottom_bar.size.y if bottom_bar != null and bottom_bar.size.y > 0.0 else 68.0) - 10.0
-	var px := tile_screen.x + 56.0
-	if px + psize.x > vp_size.x - margin:
-		px = tile_screen.x - psize.x - 56.0
-	px = clampf(px, margin, maxf(margin, vp_size.x - psize.x - margin))
-	var py := clampf(tile_screen.y - psize.y * 0.5, top_limit, maxf(top_limit, bot_limit - psize.y))
+
+	# Compute screen bounding box of selected tile + all valid movement/attack tiles so we never block them
+	var z := camera.zoom.x if camera != null else 1.0
+	var pad_x := 46.0 * z
+	var pad_y := 28.0 * z
+	var min_x := tile_screen.x - pad_x
+	var max_x := tile_screen.x + pad_x
+	var min_y := tile_screen.y - pad_y
+	var max_y := tile_screen.y + pad_y
+	for mp: Vector2i in _sel_moves:
+		var sp := xform * board_view.tile_to_world(mp)
+		min_x = minf(min_x, sp.x - pad_x)
+		max_x = maxf(max_x, sp.x + pad_x)
+		min_y = minf(min_y, sp.y - pad_y)
+		max_y = maxf(max_y, sp.y + pad_y)
+	for tp: Vector2i in _sel_targets:
+		var sp := xform * board_view.tile_to_world(tp)
+		min_x = minf(min_x, sp.x - pad_x)
+		max_x = maxf(max_x, sp.x + pad_x)
+		min_y = minf(min_y, sp.y - pad_y)
+		max_y = maxf(max_y, sp.y + pad_y)
+
+	var gap := 12.0
+	var px := 0.0
+	var py := 0.0
+	if max_x + gap + psize.x <= vp_size.x - margin:
+		# Place cleanly to the right of the entire movement/attack zone
+		px = max_x + gap
+		py = clampf(tile_screen.y - psize.y * 0.5, top_limit, maxf(top_limit, bot_limit - psize.y))
+	elif min_x - gap - psize.x >= margin:
+		# Place cleanly to the left of the entire movement/attack zone
+		px = min_x - gap - psize.x
+		py = clampf(tile_screen.y - psize.y * 0.5, top_limit, maxf(top_limit, bot_limit - psize.y))
+	elif max_y + gap + psize.y <= bot_limit:
+		# Place cleanly below the movement/attack zone
+		px = clampf(tile_screen.x - psize.x * 0.5, margin, maxf(margin, vp_size.x - psize.x - margin))
+		py = max_y + gap
+	elif min_y - gap - psize.y >= top_limit:
+		# Place cleanly above the movement/attack zone
+		px = clampf(tile_screen.x - psize.x * 0.5, margin, maxf(margin, vp_size.x - psize.x - margin))
+		py = min_y - gap - psize.y
+	else:
+		# Fallback when zoomed way in: park neatly in bottom-right corner above bottom bar
+		px = maxf(margin, vp_size.x - psize.x - margin)
+		py = maxf(top_limit, bot_limit - psize.y)
 	_floating_actions_panel.position = Vector2(px, py)
 
 func _apply_display_mode(fullscreen: bool, persist: bool = true) -> void:
@@ -3140,6 +3347,319 @@ func _toggle_fullscreen() -> void:
 func _quit_to_desktop() -> void:
 	_autosave_if_solo(true)
 	get_tree().quit()
+
+func _setup_pause_modal() -> void:
+	_pause_overlay = ColorRect.new()
+	_pause_overlay.name = "PauseSettingsOverlay"
+	_pause_overlay.set_anchors_and_offsets_preset(Control.PRESET_FULL_RECT)
+	_pause_overlay.color = Color(0.02, 0.04, 0.08, 0.78)
+	_pause_overlay.mouse_filter = Control.MOUSE_FILTER_STOP
+	_pause_overlay.visible = false
+	_pause_overlay.z_index = 60
+
+	var center := CenterContainer.new()
+	center.set_anchors_and_offsets_preset(Control.PRESET_FULL_RECT)
+	_pause_overlay.add_child(center)
+
+	var card := PanelContainer.new()
+	card.custom_minimum_size = Vector2(460, 0)
+	var cs := StyleBoxFlat.new()
+	cs.bg_color = Color(0.06, 0.09, 0.15, 0.98)
+	cs.border_color = Color(0.88, 0.72, 0.30, 0.95)
+	cs.set_border_width_all(2)
+	cs.set_corner_radius_all(14)
+	cs.shadow_color = Color(0.0, 0.0, 0.0, 0.60)
+	cs.shadow_size = 20
+	cs.content_margin_left = 22
+	cs.content_margin_right = 22
+	cs.content_margin_top = 18
+	cs.content_margin_bottom = 18
+	card.add_theme_stylebox_override("panel", cs)
+	center.add_child(card)
+
+	var vb := VBoxContainer.new()
+	vb.add_theme_constant_override("separation", 10)
+	card.add_child(vb)
+
+	var title := Label.new()
+	title.text = "HEXODUS · MENU & SETTINGS"
+	title.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
+	title.add_theme_font_size_override("font_size", 18)
+	title.add_theme_color_override("font_color", Color(1.0, 0.88, 0.42))
+	vb.add_child(title)
+
+	var mk_style := func(bg: Color, bd: Color) -> StyleBoxFlat:
+		var s := StyleBoxFlat.new()
+		s.bg_color = bg
+		s.border_color = bd
+		s.set_border_width_all(1)
+		s.set_corner_radius_all(8)
+		s.set_content_margin_all(8)
+		return s
+
+	var s_em: StyleBoxFlat = mk_style.call(Color(0.13, 0.45, 0.30, 1.0), Color(0.36, 0.86, 0.58, 1.0))
+	var s_em_h: StyleBoxFlat = mk_style.call(Color(0.18, 0.56, 0.38, 1.0), Color(0.46, 0.94, 0.66, 1.0))
+	var s_sl: StyleBoxFlat = mk_style.call(Color(0.12, 0.17, 0.26, 1.0), Color(0.32, 0.44, 0.66, 1.0))
+	var s_sl_h: StyleBoxFlat = mk_style.call(Color(0.17, 0.24, 0.36, 1.0), Color(0.44, 0.58, 0.84, 1.0))
+	var s_red: StyleBoxFlat = mk_style.call(Color(0.24, 0.11, 0.13, 1.0), Color(0.68, 0.30, 0.34, 1.0))
+	var s_red_h: StyleBoxFlat = mk_style.call(Color(0.35, 0.15, 0.18, 1.0), Color(0.88, 0.40, 0.44, 1.0))
+
+	var resume_btn := Button.new()
+	resume_btn.text = "Resume Game  [Esc]"
+	resume_btn.custom_minimum_size = Vector2(0, 42)
+	resume_btn.add_theme_font_size_override("font_size", 14)
+	resume_btn.add_theme_stylebox_override("normal", s_em)
+	resume_btn.add_theme_stylebox_override("hover", s_em_h)
+	resume_btn.pressed.connect(func(): _pause_overlay.visible = false)
+	vb.add_child(resume_btn)
+
+	var nav_grid := GridContainer.new()
+	nav_grid.columns = 2
+	nav_grid.add_theme_constant_override("h_separation", 8)
+	nav_grid.add_theme_constant_override("v_separation", 8)
+	vb.add_child(nav_grid)
+
+	var add_nav := func(lbl: String, cb: Callable) -> void:
+		var b := Button.new()
+		b.text = lbl
+		b.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+		b.custom_minimum_size = Vector2(0, 36)
+		b.add_theme_font_size_override("font_size", 12)
+		b.add_theme_stylebox_override("normal", s_sl)
+		b.add_theme_stylebox_override("hover", s_sl_h)
+		b.pressed.connect(func():
+			_pause_overlay.visible = false
+			cb.call()
+		)
+		nav_grid.add_child(b)
+
+	add_nav.call("New Game / Setup", _on_open_setup_modal)
+	add_nav.call("Rankings & Profile [R]", _open_leaderboard_modal)
+	add_nav.call("How to Play [F1]", func():
+		start_tut_btn.text = "Play Tutorial Match"
+		help_modal.visible = true
+	)
+	add_nav.call("Event Log [L]", func():
+		if _event_log_panel != null:
+			_event_log_panel.visible = true
+			_refresh_event_log_panel()
+	)
+
+	vb.add_child(HSeparator.new())
+	var set_lbl := Label.new()
+	set_lbl.text = "SETTINGS"
+	set_lbl.add_theme_font_size_override("font_size", 11)
+	set_lbl.add_theme_color_override("font_color", Color(0.64, 0.74, 0.88))
+	vb.add_child(set_lbl)
+
+	var set_grid := GridContainer.new()
+	set_grid.columns = 2
+	set_grid.add_theme_constant_override("h_separation", 8)
+	set_grid.add_theme_constant_override("v_separation", 8)
+	vb.add_child(set_grid)
+
+	var add_toggle := func(key: String, cb: Callable) -> void:
+		var b := Button.new()
+		b.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+		b.custom_minimum_size = Vector2(0, 34)
+		b.add_theme_font_size_override("font_size", 12)
+		b.add_theme_stylebox_override("normal", s_sl)
+		b.add_theme_stylebox_override("hover", s_sl_h)
+		b.pressed.connect(func():
+			cb.call()
+			_refresh_pause_modal_labels()
+		)
+		set_grid.add_child(b)
+		_pause_btns[key] = b
+
+	add_toggle.call("style", _on_toggle_visual_style)
+	add_toggle.call("sound", func():
+		sfx.set_muted(not sfx.muted)
+		sfx_toggle_btn.set_pressed_no_signal(not sfx.muted)
+	)
+	add_toggle.call("music", func():
+		if sfx != null:
+			sfx.set_music_enabled(not sfx.music_enabled)
+	)
+	add_toggle.call("tips", func():
+		tips_toggle_btn.button_pressed = not _tips_enabled
+	)
+	if _is_desktop_platform():
+		add_toggle.call("display", _toggle_fullscreen)
+		add_toggle.call("edge", _toggle_edge_scroll)
+		add_toggle.call("actions", _toggle_actions_near_tile)
+
+	if _is_desktop_platform():
+		vb.add_child(HSeparator.new())
+		var quit_b := Button.new()
+		quit_b.text = "Quit to Desktop"
+		quit_b.custom_minimum_size = Vector2(0, 36)
+		quit_b.add_theme_font_size_override("font_size", 13)
+		quit_b.add_theme_stylebox_override("normal", s_red)
+		quit_b.add_theme_stylebox_override("hover", s_red_h)
+		quit_b.pressed.connect(_quit_to_desktop)
+		vb.add_child(quit_b)
+
+	$HUD.add_child(_pause_overlay)
+	_refresh_pause_modal_labels()
+
+func _open_pause_modal() -> void:
+	if _pause_overlay == null:
+		return
+	_refresh_pause_modal_labels()
+	_pause_overlay.visible = true
+
+func _refresh_pause_modal_labels() -> void:
+	if _pause_btns.is_empty():
+		return
+	if _pause_btns.has("style") and board_view != null:
+		(_pause_btns["style"] as Button).text = "Art: Painted Diorama" if board_view.visual_style == BoardView.VisualStyle.MODERN else "Art: Classic Pixel"
+	if _pause_btns.has("sound") and sfx != null:
+		(_pause_btns["sound"] as Button).text = "Sound: OFF" if sfx.muted else "Sound: ON"
+	if _pause_btns.has("music") and sfx != null:
+		(_pause_btns["music"] as Button).text = "Music: ON" if sfx.music_enabled else "Music: OFF"
+	if _pause_btns.has("tips"):
+		(_pause_btns["tips"] as Button).text = "Tips: ON" if _tips_enabled else "Tips: OFF"
+	if _pause_btns.has("display"):
+		(_pause_btns["display"] as Button).text = "Display: Fullscreen" if _fullscreen_enabled else "Display: Windowed"
+	if _pause_btns.has("edge"):
+		(_pause_btns["edge"] as Button).text = "Edge Scroll: ON" if _edge_scroll_enabled else "Edge Scroll: OFF"
+	if _pause_btns.has("actions"):
+		(_pause_btns["actions"] as Button).text = "Actions: Near Tile" if _actions_near_tile else "Actions: Bottom Bar"
+
+func _setup_pc_controls_help() -> void:
+	if not _is_desktop_platform() or help_modal == null:
+		return
+	var vbox := help_modal.get_node_or_null("VBox") as VBoxContainer
+	if vbox == null:
+		return
+	var pc_panel := PanelContainer.new()
+	var ps := StyleBoxFlat.new()
+	ps.bg_color = Color(0.08, 0.12, 0.20, 0.95)
+	ps.border_color = Color(0.36, 0.54, 0.82, 0.85)
+	ps.set_border_width_all(1)
+	ps.set_corner_radius_all(8)
+	ps.set_content_margin_all(10)
+	pc_panel.add_theme_stylebox_override("panel", ps)
+	var lbl := Label.new()
+	lbl.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
+	lbl.add_theme_font_size_override("font_size", 12)
+	lbl.add_theme_color_override("font_color", Color(0.84, 0.92, 1.0))
+	lbl.text = (
+		"PC / STEAM CONTROLS\n"
+		+ "• Camera: WASD / Edge Scroll / Right-Drag / Middle-Drag · Wheel or +/- to Zoom · H Capital\n"
+		+ "• Units: Tab next ready · Arrows aim + Space move/attack · Right-Click move/attack · E Auto-Explore\n"
+		+ "• Shortcuts: 1-9 Tile Actions · T Tech · P Diplo · C Cities · L Log · R Rankings · Enter End Turn · Ctrl+Z Undo · F11 Fullscreen"
+	)
+	pc_panel.add_child(lbl)
+	vbox.add_child(pc_panel)
+	if start_tut_btn != null and start_tut_btn.get_parent() == vbox:
+		vbox.move_child(pc_panel, start_tut_btn.get_index())
+
+func _auto_explore_spot_reason(u: UnitModel) -> String:
+	if state == null or u == null:
+		return ""
+	for other: UnitModel in state.units.values():
+		if other.owner_id != u.owner_id and not GameEngine.is_at_peace(state, u.owner_id, other.owner_id):
+			var dist := maxi(absi(other.pos.x - u.pos.x), absi(other.pos.y - u.pos.y))
+			if dist <= 2 and GameEngine.is_tile_explored(state, u.owner_id, other.pos):
+				return "enemy %s" % other.get_display_name()
+	for dy: int in range(-2, 3):
+		for dx: int in range(-2, 3):
+			var p := u.pos + Vector2i(dx, dy)
+			if state.in_bounds(p) and GameEngine.is_tile_explored(state, u.owner_id, p):
+				var t: TileModel = state.get_tile(p)
+				if t != null and t.has_ruins:
+					return "ancient ruins"
+	return ""
+
+func _step_auto_explore_unit(u: UnitModel) -> String:
+	if state == null or u == null or u.has_moved or u.has_attacked:
+		return ""
+	var danger := _auto_explore_spot_reason(u)
+	if danger != "":
+		u.auto_explore = false
+		board_view.add_floating_text(u.pos, "SPOTTED!", Color(1.0, 0.80, 0.30))
+		return "%s spotted %s — Auto-Explore paused." % [u.get_display_name(), danger]
+	var moves: Array[Vector2i] = GameEngine.get_valid_moves(state, u)
+	if moves.is_empty():
+		return ""
+	var unexplored: Array[Vector2i] = []
+	for y: int in range(state.height):
+		for x: int in range(state.width):
+			var p := Vector2i(x, y)
+			if not GameEngine.is_tile_explored(state, u.owner_id, p):
+				unexplored.append(p)
+	if unexplored.is_empty():
+		u.auto_explore = false
+		return "Map fully explored — Auto-Explore complete."
+	var best_pos := Vector2i(-1, -1)
+	var best_score := -1e18
+	for m: Vector2i in moves:
+		var reveal_cnt := 0
+		for dy: int in range(-1, 2):
+			for dx: int in range(-1, 2):
+				var np := m + Vector2i(dx, dy)
+				if state.in_bounds(np) and not GameEngine.is_tile_explored(state, u.owner_id, np):
+					reveal_cnt += 1
+		var min_d := 9999
+		for up: Vector2i in unexplored:
+			var d := maxi(absi(up.x - m.x), absi(up.y - m.y))
+			if d < min_d:
+				min_d = d
+		var score := float(reveal_cnt) * 20.0 - float(min_d)
+		if score > best_score:
+			best_score = score
+			best_pos = m
+	if best_pos == Vector2i(-1, -1):
+		return ""
+	var old_pos := u.pos
+	var mv_msg := GameEngine.move_unit(state, u, best_pos)
+	board_view.animate_unit_move(u.id, old_pos, best_pos)
+	var post_danger := _auto_explore_spot_reason(u)
+	if post_danger != "":
+		u.auto_explore = false
+		board_view.add_floating_text(u.pos, "SPOTTED!", Color(1.0, 0.80, 0.30))
+		return "%s spotted %s — Auto-Explore paused." % [u.get_display_name(), post_danger]
+	return mv_msg
+
+func _on_toggle_auto_explore_pressed() -> void:
+	if state == null or not state.in_bounds(selected_pos) or _ai_playing or _is_online_waiting() or state.winner_id != -1 or _is_tutorial_match:
+		return
+	var u := state.get_unit_at(selected_pos)
+	if u == null or u.owner_id != state.current_player_id:
+		return
+	u.auto_explore = not u.auto_explore
+	var msg := "%s Auto-Explore: %s." % [u.get_display_name(), "ON" if u.auto_explore else "OFF"]
+	if u.auto_explore and not u.has_moved and not u.has_attacked:
+		var step_msg := _step_auto_explore_unit(u)
+		if step_msg != "":
+			msg = step_msg
+		selected_pos = u.pos
+		camera.position = board_view.tile_to_world(u.pos).clamp(camera.min_bounds, camera.max_bounds)
+	sfx.play("tap")
+	_autosave_if_solo()
+	_refresh_selection_and_hud(msg)
+
+func _run_auto_explore_for_current_player() -> String:
+	if state == null or _is_tutorial_match:
+		return ""
+	var pid := state.current_player_id
+	var ae_units: Array[UnitModel] = []
+	for u: UnitModel in state.units.values():
+		if u.owner_id == pid and u.auto_explore and not u.has_moved and not u.has_attacked:
+			ae_units.append(u)
+	var last_msg := ""
+	for u: UnitModel in ae_units:
+		if state.units.get(u.pos, null) != u:
+			continue
+		var res := _step_auto_explore_unit(u)
+		if res != "":
+			_push_event_log(res)
+			last_msg = res
+			if not u.auto_explore:
+				camera.position = board_view.tile_to_world(u.pos).clamp(camera.min_bounds, camera.max_bounds)
+	return last_msg
 
 func _setup_tutorial_banner_controls() -> void:
 	tutorial_banner.offset_left = -360.0
