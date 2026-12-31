@@ -887,23 +887,27 @@ func _draw_overlay(ov: CanvasItem) -> void:
 		ta_pts.append(ta_pts[0])
 		ov.draw_polyline(ta_pts, Color(1.0, 0.35, 0.18, 0.58), 1.8, true)
 
-	# Valid move highlights (sparse)
+	# Valid move highlights (clean modern translucent tile tint + crisp center marker)
 	for pos: Vector2i in valid_moves:
 		if not GameEngine.is_tile_explored(state, view_pid, pos):
 			continue
 		var tc := _tile_overlay_pos(pos)
 		if pos == tutorial_target_pos:
-			var g_pts := _diamond_pts(tc, 0.38)
-			ov.draw_colored_polygon(g_pts, Color(0.25, 1.0, 0.45, 0.42))
+			var g_pts := _diamond_pts(tc, 0.86)
+			ov.draw_colored_polygon(g_pts, Color(0.25, 1.0, 0.50, 0.30))
 			g_pts.append(g_pts[0])
-			ov.draw_polyline(g_pts, Color(0.25, 1.0, 0.45, 1.0), 2.5, true)
-			ov.draw_circle(tc, 6.5, Color(0.25, 1.0, 0.45, 1.0))
+			ov.draw_polyline(g_pts, Color(0.32, 1.0, 0.56, 0.96), 2.6, true)
+			ov.draw_circle(tc, 6.0, Color(0.35, 1.0, 0.58, 0.98))
 		else:
-			var m_pts := _diamond_pts(tc, 0.34)
-			ov.draw_colored_polygon(m_pts, Color(0.20, 0.78, 1.0, 0.24))
-			m_pts.append(m_pts[0])
-			ov.draw_polyline(m_pts, Color(0.35, 0.92, 1.0, 0.92), 2.0, true)
-			ov.draw_circle(tc, 3.2, Color(0.75, 0.97, 1.0, 0.95))
+			var is_hov_m := (pos == hovered_pos) or (pos == kbd_target_pos)
+			var m_tile := _diamond_pts(tc, 0.84)
+			ov.draw_colored_polygon(m_tile, Color(0.26, 0.88, 0.96, 0.24 if is_hov_m else 0.14))
+			m_tile.append(m_tile[0])
+			ov.draw_polyline(m_tile, Color(0.45, 0.95, 1.0, 0.88 if is_hov_m else 0.45), 2.2 if is_hov_m else 1.4, true)
+			var dot_r := 5.2 if is_hov_m else 3.8
+			ov.draw_circle(tc + Vector2(0.0, 1.0), dot_r + 1.0, Color(0.04, 0.12, 0.18, 0.38))
+			ov.draw_circle(tc, dot_r, Color(0.88, 0.99, 1.0, 0.95))
+			ov.draw_arc(tc, dot_r + 2.2, 0.0, TAU, 16, Color(0.32, 0.92, 1.0, 0.72), 1.4, true)
 
 	# Tutorial tap highlight
 	if state.in_bounds(tutorial_target_pos) and GameEngine.is_tile_explored(state, view_pid, tutorial_target_pos):
@@ -999,12 +1003,17 @@ func _draw_overlay(ov: CanvasItem) -> void:
 					ov.draw_rect(t_bg, Color(0.42, 0.62, 0.88, 0.78), false, 1.0)
 					ov.draw_string(_font, t_bg.position + Vector2(6.0, 12.5), tip_str, HORIZONTAL_ALIGNMENT_LEFT, -1, 10, Color(0.90, 0.95, 1.0))
 
-	# Selected tile highlight + owning city glow
+	# Selected tile highlight (clean soft double-halo ivory-gold frame) + owning city glow
 	if state.in_bounds(selected_pos) and GameEngine.is_tile_explored(state, view_pid, selected_pos):
 		var tc := _tile_overlay_pos(selected_pos)
-		var s_pts := _diamond_pts(tc, 0.95)
+		var s_fill := _diamond_pts(tc, 0.92)
+		ov.draw_colored_polygon(s_fill, Color(1.0, 0.94, 0.68, 0.14))
+		var s_glow := _diamond_pts(tc, 0.98)
+		s_glow.append(s_glow[0])
+		ov.draw_polyline(s_glow, Color(1.0, 0.86, 0.36, 0.55), 5.0, true)
+		var s_pts := _diamond_pts(tc, 0.94)
 		s_pts.append(s_pts[0])
-		ov.draw_polyline(s_pts, Color.YELLOW, 3.0)
+		ov.draw_polyline(s_pts, Color(1.0, 0.98, 0.88, 0.98), 2.4, true)
 		var sel_tile: TileModel = state.get_tile(selected_pos)
 		if sel_tile != null and sel_tile.territory_city_pos != Vector2i(-1, -1) and sel_tile.territory_city_pos != selected_pos:
 			var oc_pos := sel_tile.territory_city_pos
@@ -1025,9 +1034,11 @@ func _draw_overlay(ov: CanvasItem) -> void:
 		if not GameEngine.is_tile_explored(state, view_pid, pos):
 			continue
 		var tc := _tile_overlay_pos(pos)
+		var a_fill := _diamond_pts(tc, 0.88)
+		ov.draw_colored_polygon(a_fill, Color(1.0, 0.28, 0.26, 0.22))
 		var a_pts := _diamond_pts(tc, 0.92)
 		a_pts.append(a_pts[0])
-		ov.draw_polyline(a_pts, Color(1.0, 0.25, 0.25, 0.95), 3.0)
+		ov.draw_polyline(a_pts, Color(1.0, 0.34, 0.30, 0.96), 2.8, true)
 		if sel_unit != null:
 			if pos == hovered_pos or pos == pinned_preview_pos:
 				hovered_atk_pos = pos
