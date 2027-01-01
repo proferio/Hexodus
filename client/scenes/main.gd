@@ -98,6 +98,7 @@ var _actions_near_tile: bool = true
 var _floating_actions_panel: PanelContainer = null
 var _floating_actions_title: Label = null
 var _floating_actions_grid: GridContainer = null
+var _suppress_floating_once: bool = false
 var _auto_explore_btn: Button = null
 var _next_unit_btn: Button = null
 var _pause_overlay: ColorRect = null
@@ -365,16 +366,18 @@ var _btn_end_wait_hover: StyleBoxFlat
 
 func _apply_readable_panel_styles() -> void:
 	var bar_style := StyleBoxFlat.new()
-	bar_style.bg_color = Color(0.05, 0.07, 0.12, 0.97)
-	bar_style.border_color = Color(0.28, 0.42, 0.68, 1.0)
+	bar_style.bg_color = Color(0.07, 0.11, 0.18, 0.88)
+	bar_style.border_color = Color(0.45, 0.72, 0.88, 0.42)
 	bar_style.border_width_bottom = 2
-	bar_style.set_content_margin_all(5)
-	bar_style.content_margin_left = 8
-	bar_style.content_margin_right = 8
+	bar_style.shadow_color = Color(0.02, 0.05, 0.10, 0.35)
+	bar_style.shadow_size = 8
+	bar_style.set_content_margin_all(6)
+	bar_style.content_margin_left = 12
+	bar_style.content_margin_right = 12
 	top_bar.add_theme_stylebox_override("panel", bar_style)
 	var top_hbox := top_bar.get_node_or_null("HBox") as HBoxContainer
 	if top_hbox != null:
-		top_hbox.add_theme_constant_override("separation", 5)
+		top_hbox.add_theme_constant_override("separation", 8)
 
 	mode_label.add_theme_font_size_override("font_size", 12)
 	mode_label.modulate = Color(1.0, 0.88, 0.45)
@@ -394,10 +397,14 @@ func _apply_readable_panel_styles() -> void:
 	new_game_btn.tooltip_text = "Start a new match, Weekly Challenge, Online room, or Resign"
 
 	var bot_style := StyleBoxFlat.new()
-	bot_style.bg_color = Color(0.06, 0.08, 0.12, 0.97)
-	bot_style.border_color = Color(0.32, 0.46, 0.72, 1.0)
+	bot_style.bg_color = Color(0.07, 0.11, 0.18, 0.88)
+	bot_style.border_color = Color(0.45, 0.72, 0.88, 0.42)
 	bot_style.border_width_top = 2
+	bot_style.shadow_color = Color(0.02, 0.05, 0.10, 0.35)
+	bot_style.shadow_size = 8
 	bot_style.set_content_margin_all(8)
+	bot_style.content_margin_left = 14
+	bot_style.content_margin_right = 14
 	bot_style.content_margin_left = 12
 	bot_style.content_margin_right = 12
 	bottom_bar.add_theme_stylebox_override("panel", bot_style)
@@ -1036,6 +1043,9 @@ func _on_end_turn_pressed() -> void:
 		return
 	if _is_tutorial_match and not _is_tutorial_end_turn_allowed():
 		return
+	selected_pos = Vector2i(-1, -1)
+	if _floating_actions_panel != null:
+		_floating_actions_panel.visible = false
 	_clear_undo()
 	_logger.log_turn(state, state.current_player_id)
 	var pre_heal_units: Array[Dictionary] = []
@@ -1565,7 +1575,18 @@ func _refresh_selection_and_hud(status_msg: String, state_changed: bool = true) 
 		if ab != disband_btn and ab != _auto_explore_btn:
 			has_non_mgmt_action = true
 			break
-	var use_floating := _is_desktop_platform() and _actions_near_tile and has_actions and state.in_bounds(selected_pos) and (not sel_u_done or has_non_mgmt_action)
+	var use_floating := (
+		_is_desktop_platform()
+		and _actions_near_tile
+		and has_actions
+		and state.in_bounds(selected_pos)
+		and not _suppress_floating_once
+		and not _ai_playing
+		and not _is_online_waiting()
+		and state.winner_id == -1
+		and (not sel_u_done or has_non_mgmt_action)
+	)
+	_suppress_floating_once = false
 	if _action_scroll != null:
 		_action_scroll.visible = has_actions and not use_floating
 		if has_actions and not use_floating:
@@ -2266,14 +2287,16 @@ func _make_stat_chip(title_txt: String, val_col: Color, tip: String) -> Dictiona
 	var panel := PanelContainer.new()
 	panel.tooltip_text = tip
 	var st := StyleBoxFlat.new()
-	st.bg_color = Color(0.11, 0.15, 0.22, 0.96)
-	st.border_color = Color(0.28, 0.38, 0.56, 0.9)
+	st.bg_color = Color(0.11, 0.17, 0.26, 0.92)
+	st.border_color = Color(0.42, 0.66, 0.84, 0.48)
 	st.set_border_width_all(1)
-	st.set_corner_radius_all(6)
-	st.content_margin_left = 8
-	st.content_margin_right = 8
-	st.content_margin_top = 2
-	st.content_margin_bottom = 2
+	st.set_corner_radius_all(10)
+	st.shadow_color = Color(0.0, 0.0, 0.0, 0.22)
+	st.shadow_size = 4
+	st.content_margin_left = 11
+	st.content_margin_right = 11
+	st.content_margin_top = 3
+	st.content_margin_bottom = 3
 	panel.add_theme_stylebox_override("panel", st)
 
 	var vb := VBoxContainer.new()
@@ -2283,12 +2306,12 @@ func _make_stat_chip(title_txt: String, val_col: Color, tip: String) -> Dictiona
 	var t_lbl := Label.new()
 	t_lbl.text = title_txt
 	t_lbl.add_theme_font_size_override("font_size", 9)
-	t_lbl.add_theme_color_override("font_color", Color(0.58, 0.68, 0.84))
+	t_lbl.add_theme_color_override("font_color", Color(0.68, 0.80, 0.92))
 	vb.add_child(t_lbl)
 
 	var v_lbl := Label.new()
 	v_lbl.text = "—"
-	v_lbl.add_theme_font_size_override("font_size", 13)
+	v_lbl.add_theme_font_size_override("font_size", 14)
 	v_lbl.add_theme_color_override("font_color", val_col)
 	vb.add_child(v_lbl)
 	return {"panel": panel, "title": t_lbl, "value": v_lbl}
@@ -2305,48 +2328,51 @@ func _setup_header_ui() -> void:
 		if ctrl != null:
 			ctrl.visible = false
 
-	# Left Zone: Labeled Stat Chips
-	_chip_turn = _make_stat_chip("TURN", Color(0.92, 0.95, 1.0), "Current Turn & Active Mode")
-	_chip_stars = _make_stat_chip("STARS", Color(1.0, 0.86, 0.36), "Treasury Stars (+Income per turn)")
+	# Left Zone: Labeled Stat Chips (warm modern pills)
+	_chip_turn = _make_stat_chip("⏳ TURN", Color(0.95, 0.97, 1.0), "Current Turn & Active Mode")
+	_chip_stars = _make_stat_chip("★ STARS", Color(1.0, 0.88, 0.38), "Treasury Stars (+Income per turn)")
 	_chip_units = _make_stat_chip("UNITS", Color(0.55, 0.85, 1.0), "Active Tribe Units / City Capacity")
 
 	_chip_score_btn = Button.new()
-	_chip_score_btn.custom_minimum_size = Vector2(116, 38)
+	_chip_score_btn.custom_minimum_size = Vector2(124, 40)
 	_chip_score_btn.tooltip_text = "Score vs Rival (click for standings)"
 	var sc_norm := StyleBoxFlat.new()
-	sc_norm.bg_color = Color(0.11, 0.15, 0.22, 0.96)
-	sc_norm.border_color = Color(0.32, 0.44, 0.66, 0.95)
+	sc_norm.bg_color = Color(0.11, 0.17, 0.26, 0.92)
+	sc_norm.border_color = Color(0.42, 0.66, 0.84, 0.48)
 	sc_norm.set_border_width_all(1)
-	sc_norm.set_corner_radius_all(6)
-	sc_norm.content_margin_left = 8
-	sc_norm.content_margin_right = 8
-	sc_norm.content_margin_top = 2
-	sc_norm.content_margin_bottom = 2
+	sc_norm.set_corner_radius_all(10)
+	sc_norm.shadow_color = Color(0.0, 0.0, 0.0, 0.22)
+	sc_norm.shadow_size = 4
+	sc_norm.content_margin_left = 10
+	sc_norm.content_margin_right = 10
+	sc_norm.content_margin_top = 3
+	sc_norm.content_margin_bottom = 3
 	var sc_hov := sc_norm.duplicate()
-	sc_hov.bg_color = Color(0.18, 0.24, 0.36, 1.0)
+	sc_hov.bg_color = Color(0.16, 0.24, 0.36, 0.98)
+	sc_hov.border_color = Color(0.58, 0.84, 0.98, 0.82)
 	_chip_score_btn.add_theme_stylebox_override("normal", sc_norm)
 	_chip_score_btn.add_theme_stylebox_override("hover", sc_hov)
 	_chip_score_btn.pressed.connect(_on_score_btn_pressed)
 
 	var sc_vb := VBoxContainer.new()
 	sc_vb.set_anchors_and_offsets_preset(Control.PRESET_FULL_RECT)
-	sc_vb.offset_left = 8
-	sc_vb.offset_right = -8
-	sc_vb.offset_top = 2
-	sc_vb.offset_bottom = -2
+	sc_vb.offset_left = 10
+	sc_vb.offset_right = -10
+	sc_vb.offset_top = 3
+	sc_vb.offset_bottom = -3
 	sc_vb.mouse_filter = Control.MOUSE_FILTER_IGNORE
 	sc_vb.add_theme_constant_override("separation", 0)
 	_chip_score_btn.add_child(sc_vb)
 	_chip_score_title = Label.new()
-	_chip_score_title.text = "SCORE"
+	_chip_score_title.text = "🏆 SCORE"
 	_chip_score_title.mouse_filter = Control.MOUSE_FILTER_IGNORE
 	_chip_score_title.add_theme_font_size_override("font_size", 9)
-	_chip_score_title.add_theme_color_override("font_color", Color(0.58, 0.68, 0.84))
+	_chip_score_title.add_theme_color_override("font_color", Color(0.68, 0.80, 0.92))
 	sc_vb.add_child(_chip_score_title)
 	_chip_score_val = Label.new()
 	_chip_score_val.text = "0 vs 0"
 	_chip_score_val.mouse_filter = Control.MOUSE_FILTER_IGNORE
-	_chip_score_val.add_theme_font_size_override("font_size", 13)
+	_chip_score_val.add_theme_font_size_override("font_size", 14)
 	sc_vb.add_child(_chip_score_val)
 
 	var insert_idx := 0
@@ -2366,17 +2392,20 @@ func _setup_header_ui() -> void:
 		if _diplo_btn != null:
 			_diplo_btn.text = "Diplo [P]"
 
-	# Right Zone: Live Visual Style Toggle + Compact Menu
+	# Right Zone: Modern frosted pill buttons
 	var util_norm := StyleBoxFlat.new()
-	util_norm.bg_color = Color(0.15, 0.20, 0.29, 1.0)
-	util_norm.border_color = Color(0.36, 0.48, 0.68, 1.0)
+	util_norm.bg_color = Color(0.12, 0.19, 0.29, 0.94)
+	util_norm.border_color = Color(0.42, 0.66, 0.84, 0.52)
 	util_norm.set_border_width_all(1)
-	util_norm.set_corner_radius_all(6)
-	util_norm.set_content_margin_all(5)
-	util_norm.content_margin_left = 8
-	util_norm.content_margin_right = 8
+	util_norm.set_corner_radius_all(9)
+	util_norm.shadow_color = Color(0.0, 0.0, 0.0, 0.22)
+	util_norm.shadow_size = 4
+	util_norm.set_content_margin_all(6)
+	util_norm.content_margin_left = 11
+	util_norm.content_margin_right = 11
 	var util_hov := util_norm.duplicate()
-	util_hov.bg_color = Color(0.22, 0.29, 0.42, 1.0)
+	util_hov.bg_color = Color(0.18, 0.28, 0.42, 0.98)
+	util_hov.border_color = Color(0.58, 0.86, 1.0, 0.85)
 
 	_style_btn = Button.new()
 	_style_btn.text = "Diorama"
@@ -3083,16 +3112,16 @@ func _setup_floating_actions_ui() -> void:
 	_floating_actions_panel.visible = false
 	_floating_actions_panel.z_index = 40
 	var pstyle := StyleBoxFlat.new()
-	pstyle.bg_color = Color(0.05, 0.08, 0.14, 0.96)
-	pstyle.border_color = Color(0.86, 0.72, 0.32, 0.92)
+	pstyle.bg_color = Color(0.07, 0.11, 0.18, 0.94)
+	pstyle.border_color = Color(0.52, 0.80, 0.94, 0.72)
 	pstyle.set_border_width_all(2)
-	pstyle.set_corner_radius_all(10)
-	pstyle.shadow_color = Color(0.0, 0.0, 0.0, 0.50)
-	pstyle.shadow_size = 10
-	pstyle.content_margin_left = 10
-	pstyle.content_margin_right = 10
-	pstyle.content_margin_top = 8
-	pstyle.content_margin_bottom = 8
+	pstyle.set_corner_radius_all(12)
+	pstyle.shadow_color = Color(0.0, 0.0, 0.0, 0.45)
+	pstyle.shadow_size = 14
+	pstyle.content_margin_left = 12
+	pstyle.content_margin_right = 12
+	pstyle.content_margin_top = 10
+	pstyle.content_margin_bottom = 10
 	_floating_actions_panel.add_theme_stylebox_override("panel", pstyle)
 
 	var vbox := VBoxContainer.new()
@@ -3147,13 +3176,16 @@ func _trigger_action_hotkey(idx: int) -> bool:
 			enabled_only.append(b)
 	if idx < 0 or idx >= enabled_only.size():
 		return false
+	if _floating_actions_panel != null:
+		_floating_actions_panel.visible = false
+	_suppress_floating_once = true
 	enabled_only[idx].pressed.emit()
 	return true
 
 func _refresh_floating_actions(show_floating: bool) -> void:
 	if _floating_actions_panel == null or _floating_actions_grid == null:
 		return
-	if not show_floating or _is_any_modal_open():
+	if not show_floating or _is_any_modal_open() or _ai_playing or _is_online_waiting() or state == null or state.winner_id != -1:
 		_floating_actions_panel.visible = false
 		return
 	for ch: Node in _floating_actions_grid.get_children():
@@ -3233,6 +3265,8 @@ func _refresh_floating_actions(show_floating: bool) -> void:
 			clone.add_theme_color_override("font_color", Color(0.96, 0.98, 1.0))
 		clone.pressed.connect(func():
 			if is_instance_valid(orig) and not orig.disabled:
+				_floating_actions_panel.visible = false
+				_suppress_floating_once = true
 				orig.pressed.emit()
 		)
 		_floating_actions_grid.add_child(clone)
@@ -4068,7 +4102,7 @@ func _process(delta: float) -> void:
 	if camera != null:
 		camera.input_blocked = modal_open or _is_text_input_focused()
 		camera.arrow_pan_blocked = not modal_open and _has_ready_selected_unit()
-	if _floating_actions_panel != null and _floating_actions_panel.visible and modal_open:
+	if _floating_actions_panel != null and _floating_actions_panel.visible and (modal_open or _ai_playing or _is_online_waiting() or (state != null and state.winner_id != -1)):
 		_floating_actions_panel.visible = false
 	if _online_match_id != "" and _online_turn_active and state != null and state.winner_id == -1:
 		_online_turn_remaining = maxf(0.0, _online_turn_remaining - delta)

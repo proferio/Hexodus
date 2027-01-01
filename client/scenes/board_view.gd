@@ -223,6 +223,16 @@ func _process(delta: float) -> void:
 	if overlay_dirty:
 		_queue_overlay_redraw()
 
+	# Lightweight 24 FPS ambient life loop (breathing units, shimmering water, smoke, drifting clouds)
+	if state != null and DisplayServer.get_name() != "headless":
+		_idle_redraw_accum += delta
+		if _idle_redraw_accum >= 0.042:
+			_idle_redraw_accum = 0.0
+			if not units_dirty:
+				_queue_units_redraw()
+			if not overlay_dirty:
+				_queue_overlay_redraw()
+
 func animate_unit_move(unit_id: int, from_pos: Vector2i, to_pos: Vector2i) -> void:
 	_unit_offsets[unit_id] = tile_to_world(from_pos) - tile_to_world(to_pos)
 	_queue_units_redraw()
@@ -870,6 +880,10 @@ func _draw_overlay(ov: CanvasItem) -> void:
 		return
 	var view_pid := get_view_player_id()
 
+	# Ambient board life (shimmering water glints, city/forge chimney smoke, wonder/ruin sparkles, drifting fog clouds)
+	if DisplayServer.get_name() != "headless":
+		_draw_ambient_life(ov, view_pid)
+
 	# Enemy threat preview (sparse)
 	for pos: Vector2i in threat_moves:
 		if not GameEngine.is_tile_explored(state, view_pid, pos):
@@ -1003,14 +1017,15 @@ func _draw_overlay(ov: CanvasItem) -> void:
 					ov.draw_rect(t_bg, Color(0.42, 0.62, 0.88, 0.78), false, 1.0)
 					ov.draw_string(_font, t_bg.position + Vector2(6.0, 12.5), tip_str, HORIZONTAL_ALIGNMENT_LEFT, -1, 10, Color(0.90, 0.95, 1.0))
 
-	# Selected tile highlight (clean soft double-halo ivory-gold frame) + owning city glow
+	# Selected tile highlight (clean soft pulsing double-halo ivory-gold frame) + owning city glow
 	if state.in_bounds(selected_pos) and GameEngine.is_tile_explored(state, view_pid, selected_pos):
 		var tc := _tile_overlay_pos(selected_pos)
+		var pulse := 0.5 + 0.5 * sin(_anim_time * 3.6)
 		var s_fill := _diamond_pts(tc, 0.92)
-		ov.draw_colored_polygon(s_fill, Color(1.0, 0.94, 0.68, 0.14))
+		ov.draw_colored_polygon(s_fill, Color(1.0, 0.94, 0.68, 0.11 + 0.07 * pulse))
 		var s_glow := _diamond_pts(tc, 0.98)
 		s_glow.append(s_glow[0])
-		ov.draw_polyline(s_glow, Color(1.0, 0.86, 0.36, 0.55), 5.0, true)
+		ov.draw_polyline(s_glow, Color(1.0, 0.86, 0.36, 0.42 + 0.25 * pulse), 5.0, true)
 		var s_pts := _diamond_pts(tc, 0.94)
 		s_pts.append(s_pts[0])
 		ov.draw_polyline(s_pts, Color(1.0, 0.98, 0.88, 0.98), 2.4, true)
@@ -1136,6 +1151,60 @@ func _draw_overlay(ov: CanvasItem) -> void:
 		col.a = 1.0 - t
 		ov.draw_string(_font, draw_pos + Vector2(1, 1), ft["text"], HORIZONTAL_ALIGNMENT_LEFT, -1, 15, Color(0, 0, 0, col.a))
 		ov.draw_string(_font, draw_pos, ft["text"], HORIZONTAL_ALIGNMENT_LEFT, -1, 15, col)
+
+func _draw_ambient_life(ov: CanvasItem, view_pid: int) -> void:
+	for tile: TileModel in state.tiles.values():
+		var pos := tile.pos
+		var phase := float(pos.x * 13 + pos.y * 29) * 0.37
+		if not GameEngine.is_tile_explored(state, view_pid, pos):
+			# Gentle drifting cloud puffs on ~18% of fog tiles (Polytopia feel)
+			if ((pos.x * 7 + pos.y * 11) % 6) == 0:
+				var fc := tile_to_world(pos)
+				var drift := sin(_anim_time * 0.38 + phase) * 14.0
+				var bob_c := cos(_anim_time * 0.25 + phase) * 2.5
+				var cc := fc + Vector2(drift, -6.0 + bob_c)
+				ov.draw_circle(cc + Vector2(-7.0, 1.0), 7.5, Color(1.0, 1.0, 1.0, 0.18))
+				ov.draw_circle(cc + Vector2(2.0, -2.0), 9.5, Color(1.0, 1.0, 1.0, 0.22))
+				ov.draw_circle(cc + Vector2(10.0, 1.5), 6.5, Color(1.0, 1.0, 1.0, 0.16))
+			continue
+
+		var tc := _tile_overlay_pos(pos)
+		if tile.terrain == GameTypes.Terrain.WATER:
+			# Subtle sunlit water shimmer ripples
+			if ((pos.x + pos.y * 3) & 1) == 0:
+				var wave := sin(_anim_time * 1.45 + phase)
+				var shimmer_a := clampf(0.12 + 0.20 * (0.5 + 0.5 * wave), 0.0, 0.36)
+				var wx := wave * 6.5
+				ov.draw_line(tc + Vector2(-10.0 + wx, -2.0), tc + Vector2(2.0 + wx, -2.0), Color(0.92, 0.99, 1.0, shimmer_a), 1.6, true)
+				ov.draw_line(tc + Vector2(-2.0 - wx * 0.7, 6.0), tc + Vector2(9.0 - wx * 0.7, 6.0), Color(0.86, 0.98, 1.0, shimmer_a * 0.75), 1.3, true)
+		elif tile.is_city or tile.building == GameTypes.BuildingType.FORGE:
+			# Cozy rising chimney smoke wisps on cities and forges
+			var base_off := Vector2(6.0, -26.0) if tile.is_city else Vector2(4.0, -20.0)
+			for si: int in range(2):
+				var st := fmod(_anim_time * 0.45 + phase * 0.2 + float(si) * 0.5, 1.0)
+				var sp := tc + base_off + Vector2(sin(_anim_time * 1.4 + float(si) * 2.1 + phase) * 3.5 + st * 4.0, -st * 18.0)
+				var sa := sin(st * PI) * (0.28 if tile.is_city else 0.36)
+				var scol := Color(0.98, 0.97, 0.94, sa) if tile.is_city else Color(0.88, 0.84, 0.80, sa)
+				ov.draw_circle(sp, 2.2 + st * 3.2, scol)
+		if tile.has_ruins:
+			# Subtle golden mystery glint on unexplored ruins
+			var gl := 0.5 + 0.5 * sin(_anim_time * 2.8 + phase)
+			ov.draw_circle(tc + Vector2(0.0, -14.0), 2.0 + gl * 1.8, Color(1.0, 0.90, 0.42, 0.25 + 0.45 * gl))
+		if tile.wonder != GameTypes.WonderType.NONE:
+			var wp := 0.5 + 0.5 * sin(_anim_time * 2.4 + phase)
+			if tile.wonder == GameTypes.WonderType.ANCIENT_LIGHTHOUSE:
+				var beam_ang := _anim_time * 0.9 + phase
+				var lantern := tc + Vector2(0.0, -34.0)
+				var beam_end := lantern + Vector2(cos(beam_ang) * 26.0, sin(beam_ang) * 10.0)
+				ov.draw_line(lantern, beam_end, Color(1.0, 0.94, 0.55, 0.32), 4.0, true)
+				ov.draw_circle(lantern, 3.5 + wp * 2.0, Color(1.0, 0.95, 0.62, 0.55))
+			elif tile.wonder == GameTypes.WonderType.OBSIDIAN_VOLCANO:
+				for ei: int in range(2):
+					var et := fmod(_anim_time * 0.65 + phase + float(ei) * 0.5, 1.0)
+					var ep := tc + Vector2(sin(_anim_time * 2.2 + float(ei) * 3.0) * 5.0, -14.0 - et * 20.0)
+					ov.draw_circle(ep, 2.4 * (1.0 - et * 0.5), Color(1.0, 0.48, 0.16, sin(et * PI) * 0.85))
+			elif tile.wonder == GameTypes.WonderType.SACRED_OASIS:
+				ov.draw_arc(tc + Vector2(0.0, -4.0), 10.0 + wp * 5.0, 0.0, TAU, 18, Color(0.40, 0.98, 0.68, 0.35 * (1.0 - wp)), 1.6, true)
 
 func _draw_tactical_arrow(ov: CanvasItem, from_pos: Vector2, to_pos: Vector2, is_attack: bool) -> void:
 	var start_p := from_pos + Vector2(0.0, -6.0)
